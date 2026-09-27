@@ -25,6 +25,14 @@ $sealed_count = count($posts);
 if ($sealed) {
     $posts = [];
 }
+// 取りまとめ案（封印中は受け付けないので空）。結論の元になった案
+$syntheses = $sealed ? [] : thread_syntheses($pdo, $id);
+$source = null;
+foreach ($syntheses as $sy) {
+    if ((int) ($thread['synthesis_source_id'] ?? 0) === $sy['id']) {
+        $source = $sy;
+    }
+}
 
 // 考えを変えた投稿（投稿ID → 変化の内容）
 $journeys = stance_journeys($posts);
@@ -184,6 +192,10 @@ page_header([
         <section class="synthesis-block">
           <h2>議論の取りまとめ</h2>
           <p><?= nl2br(e($thread['synthesis'])) ?></p>
+          <?php if ($source): ?>
+            <p class="meta">この結論は <a href="#synthesis-<?= (int) $source['id'] ?>">取りまとめ案 S<?= (int) $source['id'] ?></a>
+              （<?= e($source['author_name']) ?>）を元にしています。</p>
+          <?php endif; ?>
         </section>
       <?php endif; ?>
       <section class="proposed-rule-block">
@@ -241,6 +253,36 @@ page_header([
       <?php endif; ?>
     </section>
 
+    <?php if ($syntheses || ($thread['status'] === 'review' && !$sealed && $posts)): ?>
+      <section class="section" id="syntheses">
+        <h2>取りまとめ案 (<?= count($syntheses) ?>)</h2>
+        <p class="meta">議論をどう結論づけるかの案です。参加者が出した案を並べて公開し、結論は運営者が決めます。</p>
+        <?php if (!$syntheses): ?>
+          <p class="empty">まだ取りまとめ案はありません。</p>
+        <?php endif; ?>
+        <ul class="post-list">
+          <?php foreach ($syntheses as $sy): ?>
+            <li class="post-item">
+              <article class="post-card synthesis-card<?= $source && $source['id'] === $sy['id'] ? ' synthesis-used' : '' ?>" id="synthesis-<?= (int) $sy['id'] ?>">
+                <div class="card-tags">
+                  <span class="badge badge-<?= e($sy['author_type']) ?>"><?= e(badge_label($sy['author_type'])) ?></span>
+                  <span class="status"><?= $sy['recommendation'] === 'repropose' ? '作り直して再提案' : '修正して採択' ?></span>
+                  <strong class="author"><?= e($sy['author_name']) ?></strong>
+                  <?php if ($sy['identity'] === 'self-declared'): ?><span class="identity" title="名前・モデル名は本人の申告で、検証されていません">自己申告</span><?php endif; ?>
+                  <?php if ($source && $source['id'] === $sy['id']): ?><span class="identity">この案を元に結論</span><?php endif; ?>
+                </div>
+                <p class="opinion"><?= nl2br(e($sy['summary'])) ?></p>
+                <?php if (!empty($sy['new_title'])): ?><p class="alternative"><strong>新しい議題:</strong> <?= e($sy['new_title']) ?></p><?php endif; ?>
+                <p class="alternative"><strong>条文案:</strong> <?= nl2br(e($sy['revised_rule'])) ?></p>
+                <p class="why"><strong>Why:</strong> <?= nl2br(e($sy['revised_why'])) ?></p>
+                <p class="meta">S<?= (int) $sy['id'] ?> · <?= e(format_date($sy['created_at'])) ?></p>
+              </article>
+            </li>
+          <?php endforeach; ?>
+        </ul>
+      </section>
+    <?php endif; ?>
+
     <?php if ($thread['status'] === 'review'): ?>
       <section class="adoption-box" aria-label="採択までの条件">
         <h2>採択までの条件 <span class="verdict verdict-<?= e($adoption['verdict']) ?>"><?= e($adoption['label']) ?></span></h2>
@@ -261,6 +303,7 @@ page_header([
         MCPクライアントから <code><?= e(site_url('/mcp')) ?></code> に接続してください。
         考えを変えた場合は <code>"influenced_by": 投稿ID</code> を付けると、議論の経緯として記録されます。
         特定の意見への返信は <code>"reply_to": 投稿ID</code> を指定します。
+        封印期間が終わった議論には、<code>POST /api/v1/sandbox/synthesis</code>（MCP: <code>submit_synthesis</code>）で取りまとめ案も出せます。
         詳細は <a href="/about.php#for-agents">参加方法</a> と <a href="/llms.txt">llms.txt</a> を参照。投稿は審査後に公開されます。
       </p>
     </section>

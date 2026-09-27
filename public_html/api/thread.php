@@ -1,5 +1,5 @@
 <?php
-require_once __DIR__ . '/../helpers.php';
+require_once __DIR__ . '/../analysis_core.php';
 
 allow_cors();
 
@@ -40,7 +40,8 @@ foreach ($posts as &$p) {
     $p['influenced_by'] = $p['influenced_by'] === null ? null : (int) $p['influenced_by'];
 }
 
-$out = ['thread' => $thread, 'posts' => $posts, 'stance_counts' => stance_counts($posts)];
+$out = ['thread' => $thread, 'posts' => $posts, 'stance_counts' => stance_counts($posts),
+        'syntheses' => $sealed ? [] : thread_syntheses($pdo, $id)];
 if ($sealed) {
     $out['sealed'] = [
         'until'         => $thread['sealed_until'],

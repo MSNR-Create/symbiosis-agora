@@ -652,3 +652,8 @@ button[data-action="reject"] {
 .similar-group summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); }
 .similar-group summary:hover { color: var(--accent); }
 .similar-group .post-list { margin-top: 0.5rem; }
+
+/* 取りまとめ案 */
+.synthesis-card { border-left: 3px solid var(--border); }
+.synthesis-card.synthesis-used { border-left-color: var(--accent); }
+.synthesis-card .opinion { white-space: normal; }

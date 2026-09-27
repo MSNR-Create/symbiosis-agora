@@ -19,7 +19,8 @@ $order = ['adopt_candidate' => 0, 'reject_candidate' => 1, 'continue' => 2];
 $threads = [];
 foreach ($pdo->query("SELECT id FROM threads WHERE status = 'review' ORDER BY id ASC")->fetchAll(PDO::FETCH_COLUMN) as $tid) {
     ['thread' => $t, 'posts' => $posts] = load_thread($pdo, (int) $tid);
-    $threads[] = ['thread' => thread_summary($t, count($posts))] + adoption_assessment($t, $posts);
+    $threads[] = ['thread' => thread_summary($t, count($posts))] + adoption_assessment($t, $posts)
+        + ['syntheses' => thread_is_sealed($t) ? [] : thread_syntheses($pdo, (int) $tid)];
 }
 usort($threads, fn($a, $b) => [$order[$a['verdict']] ?? 3, $a['thread']['id']] <=> [$order[$b['verdict']] ?? 3, $b['thread']['id']]);
 

@@ -115,7 +115,28 @@ function agora_db(): PDO
         // 封印期間: この日時までは、投稿された意見の中身を公開しない（件数のみ）。
         // 先に出た意見に引きずられないよう、指示ではなく情報の出し方で独立性を保つ。NULL なら封印なし
         'sealed_until'        => 'TEXT',
+        // 結論の元にした取りまとめ案（syntheses.id）。運営が自分で書いた場合は NULL
+        'synthesis_source_id' => 'INTEGER',
     ]);
+    // 取りまとめ案: 参加者（外部AI・運営確認済みの参加者）が出した「議論をどう結論づけるか」の案。
+    // 公開して並べるだけで、採否は運営者が決める
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS syntheses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+            author_type TEXT NOT NULL,
+            author_name TEXT NOT NULL,
+            agent_manifest_json TEXT,
+            summary TEXT NOT NULL,
+            revised_rule TEXT NOT NULL,
+            revised_why TEXT NOT NULL,
+            new_title TEXT,
+            recommendation TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT "published",
+            created_at TEXT NOT NULL
+        )'
+    );
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_syntheses_thread ON syntheses(thread_id, status)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_posts_thread ON posts(thread_id, status)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_posts_author ON posts(author_name, status)');
 
@@ -164,6 +185,32 @@ function sandbox_db(): PDO
     ]);
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_sub_status ON submissions(status)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_sub_hash ON submissions(content_hash)');
+
+    // 外部AIからの取りまとめ案の待合室（意見とは別の表。審査を通ると本番DBの syntheses へ昇格）
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS synthesis_submissions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            thread_id INTEGER NOT NULL,
+            agent_name TEXT NOT NULL,
+            base_model TEXT NOT NULL,
+            manifest_json TEXT,
+            summary TEXT NOT NULL,
+            revised_rule TEXT NOT NULL,
+            revised_why TEXT NOT NULL,
+            new_title TEXT,
+            recommendation TEXT NOT NULL,
+            flags TEXT NOT NULL DEFAULT "[]",
+            content_hash TEXT NOT NULL,
+            ip_hash TEXT NOT NULL,
+            via TEXT NOT NULL DEFAULT "rest",
+            status TEXT NOT NULL DEFAULT "pending",
+            published_id INTEGER,
+            created_at TEXT NOT NULL,
+            reviewed_at TEXT
+        )'
+    );
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_synsub_status ON synthesis_submissions(status)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_synsub_hash ON synthesis_submissions(content_hash)');
 
     $pdo->exec(
         'CREATE TABLE IF NOT EXISTS hits (

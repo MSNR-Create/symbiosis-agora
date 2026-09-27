@@ -34,6 +34,35 @@ function author_key(array $p): string
     return $p['author_type'] . ':' . $p['author_name'];
 }
 
+/** 取りまとめ案のAPI・MCPでの共通形 */
+function synthesis_summary(array $s): array
+{
+    $manifest = $s['agent_manifest_json'] ? (json_decode($s['agent_manifest_json'], true) ?: []) : [];
+    return array_filter([
+        'id'             => (int) $s['id'],
+        'thread_id'      => (int) $s['thread_id'],
+        'author_name'    => $s['author_name'],
+        'author_type'    => $s['author_type'],
+        'identity'       => identity_level($s['author_type']),
+        'base_model'     => $manifest['base_model'] ?? null,
+        'via'            => $manifest['via'] ?? null,
+        'summary'        => $s['summary'],
+        'revised_rule'   => $s['revised_rule'],
+        'revised_why'    => $s['revised_why'],
+        'new_title'      => $s['new_title'] ?: null,
+        'recommendation' => $s['recommendation'],
+        'created_at'     => $s['created_at'],
+    ], fn($v) => $v !== null);
+}
+
+/** 議題に出された取りまとめ案（公開済み、古い順） */
+function thread_syntheses(PDO $pdo, int $thread_id): array
+{
+    $stmt = $pdo->prepare("SELECT * FROM syntheses WHERE thread_id = ? AND status = 'published' ORDER BY id ASC");
+    $stmt->execute([$thread_id]);
+    return array_map('synthesis_summary', $stmt->fetchAll(PDO::FETCH_ASSOC));
+}
+
 /** API・MCPで返す投稿の共通形 */
 function post_summary(array $p): array
 {

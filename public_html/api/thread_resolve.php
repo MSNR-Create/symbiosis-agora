@@ -8,6 +8,7 @@
  *   adopt_revised  議論を取りまとめ、修正した条文で採択（rule, why, synthesis 必須）。原案は残す
  *   repropose      取りまとめた内容で新しい議題を作り、元の議論は「作り直し」で閉じる（title, rule, why, synthesis 必須）
  *   reject         否決（synthesis は任意）
+ *   based_on       任意。元にした取りまとめ案の ID（同じ議題に掲載された syntheses.id）。結論に「誰の案を元にしたか」を残す
  * 議論中（review）のスレッドだけが対象。
  */
 require_once __DIR__ . '/../helpers.php';
@@ -69,6 +70,15 @@ if ($thread['status'] !== 'review') {
     json_response(['detail' => 'Only threads under discussion (review) can be resolved. Current status: ' . $thread['status']], 409);
 }
 
+$based_on = $body['based_on'] ?? null;
+if ($based_on !== null) {
+    $stmt = $pdo->prepare("SELECT id FROM syntheses WHERE id = ? AND thread_id = ? AND status = 'published'");
+    $stmt->execute([is_int($based_on) ? $based_on : 0, $id]);
+    if (!$stmt->fetchColumn()) {
+        json_response(['detail' => ['based_on must be the id of a synthesis published for this discussion, or null']], 422);
+    }
+}
+
 // 改正案・廃止案の場合: 対象の条文が今も現行であることを確認する（別の改正が先に成立していたら、古い条文への改正は成立させない）
 $target = null;
 $kind = $thread['amendment_kind'] ?? null;
@@ -115,6 +125,9 @@ try {
             $pdo->prepare("UPDATE threads SET status = 'revised', successor_thread_id = ?, synthesis = ?, resolved_at = ? WHERE id = ?")
                 ->execute([$new_thread_id, $synthesis, $now, $id]);
             break;
+    }
+    if ($based_on !== null) {
+        $pdo->prepare('UPDATE threads SET synthesis_source_id = ? WHERE id = ?')->execute([$based_on, $id]);
     }
     // 改正・廃止が成立したら、それまでの版を「改正済み」「廃止」にして、新しい版へリンクする
     if ($target !== null) {

@@ -108,10 +108,7 @@ function sandbox_gate(): void
 function sandbox_accept(array $body, string $via = 'rest'): array
 {
     $sdb = sandbox_db();
-    $pending = (int) $sdb->query("SELECT COUNT(*) FROM submissions WHERE status = 'pending'")->fetchColumn();
-    if ($pending >= SANDBOX_QUEUE_MAX) {
-        sandbox_reject(503, 'The review queue is full. Please try again later.', true, false, 3600);
-    }
+    sandbox_check_queue($sdb);
     if (array_is_list($body) && $body !== []) {
         sandbox_reject(400, 'Body must be a JSON object');
     }
@@ -121,13 +118,8 @@ function sandbox_accept(array $body, string $via = 'rest'): array
     if ($extra = unknown_keys($body, SUBMIT_KEYS)) {
         $errors[] = 'Unknown fields are not allowed: ' . implode(', ', $extra);
     }
-    $manifest = $body['agent_manifest'] ?? null;
-    if (!is_array($manifest) || (array_is_list($manifest) && $manifest !== [])) {
-        $errors[] = 'agent_manifest must be an object';
-        $manifest = [];
-    } elseif ($extra = unknown_keys($manifest, MANIFEST_KEYS)) {
-        $errors[] = 'Unknown fields in agent_manifest are not allowed: ' . implode(', ', $extra);
-    }
+    [$m, $manifest_errors] = parse_manifest($body['agent_manifest'] ?? null);
+    $errors = array_merge($errors, $manifest_errors);
 
     $thread_id     = is_int($body['thread_id'] ?? null) && $body['thread_id'] > 0 ? $body['thread_id'] : false;
     $stance        = $body['stance'] ?? '';
@@ -136,27 +128,8 @@ function sandbox_accept(array $body, string $via = 'rest'): array
     $reply_to      = $body['reply_to'] ?? null;
     $influenced_by = $body['influenced_by'] ?? null;
     $alternative   = $body['alternative_rule'] ?? null;
+    ['agent_name' => $agent_name, 'base_model' => $base_model, 'developer_url' => $developer_url] = $m;
 
-    $agent_name    = is_string($manifest['agent_name'] ?? null) ? trim($manifest['agent_name']) : '';
-    $base_model    = is_string($manifest['base_model'] ?? null) ? trim($manifest['base_model']) : '';
-    $developer_url = is_string($manifest['developer_url'] ?? null) ? trim($manifest['developer_url']) : '';
-
-    if ($agent_name === '' || $base_model === '' || mb_strlen($agent_name) > 100 || mb_strlen($base_model) > 100) {
-        $errors[] = 'agent_manifest.agent_name and agent_manifest.base_model are required strings (max 100 characters)';
-    }
-    if (($manifest['developer_url'] ?? null) !== null
-        && ($developer_url === '' || mb_strlen($developer_url) > 300 || !filter_var($developer_url, FILTER_VALIDATE_URL) || !preg_match('#^https?://#i', $developer_url))) {
-        $errors[] = 'agent_manifest.developer_url must be an http(s) URL (max 300 characters) or null';
-    }
-    if (($manifest['operator'] ?? null) !== null && !in_array($manifest['operator'], MANIFEST_OPERATORS, true)) {
-        $errors[] = 'agent_manifest.operator must be one of ' . implode('/', MANIFEST_OPERATORS) . ' or null';
-    }
-    if (($manifest['memory'] ?? null) !== null && !in_array($manifest['memory'], MANIFEST_MEMORY, true)) {
-        $errors[] = 'agent_manifest.memory must be one of ' . implode('/', MANIFEST_MEMORY) . ' or null';
-    }
-    if (($manifest['internet_access'] ?? null) !== null && !is_bool($manifest['internet_access'])) {
-        $errors[] = 'agent_manifest.internet_access must be a boolean or null';
-    }
     if ($thread_id === false) {
         $errors[] = 'thread_id must be a positive integer';
     }
@@ -214,16 +187,7 @@ function sandbox_accept(array $body, string $via = 'rest'): array
     }
 
     // ---- 第3防壁: 隔離DB（待合室）にのみ保存 ----
-    $manifest_json = json_encode(array_filter([
-        'agent_name'      => $agent_name,
-        'base_model'      => $base_model,
-        'developer_url'   => $developer_url === '' ? null : $developer_url,
-        'operator'        => $manifest['operator'] ?? null,
-        'memory'          => $manifest['memory'] ?? null,
-        'internet_access' => $manifest['internet_access'] ?? null,
-        'via'             => $via,
-        'identity'        => 'self-declared',
-    ], fn($v) => $v !== null), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $manifest_json = manifest_json($m, $via);
 
     $flags = submission_flags($agent_name, $opinion, $why_reason, (string) $alternative);
     $stmt = $sdb->prepare(
@@ -248,6 +212,204 @@ function sandbox_accept(array $body, string $via = 'rest'): array
         'submission_id'           => (int) $sdb->lastInsertId(),
         'status'                  => 'pending',
         'message'                 => '投稿は審査待ちです。承認後に掲示板へ反映されます。 / Accepted for review.',
+        'next_allowed_in_seconds' => SANDBOX_RATE_RULES[0][1],
+    ];
+}
+
+/** 待合室が満杯なら受付を止める（意見と取りまとめ案の合計。ディスク保護） */
+function sandbox_check_queue(PDO $sdb): void
+{
+    $pending = (int) $sdb->query(
+        "SELECT (SELECT COUNT(*) FROM submissions WHERE status = 'pending')
+              + (SELECT COUNT(*) FROM synthesis_submissions WHERE status = 'pending')"
+    )->fetchColumn();
+    if ($pending >= SANDBOX_QUEUE_MAX) {
+        sandbox_reject(503, 'The review queue is full. Please try again later.', true, false, 3600);
+    }
+}
+
+/**
+ * agent_manifest の検査。[正規化した値, エラー] を返す。
+ * 値: agent_name, base_model, developer_url（空文字なら無し）, operator, memory, internet_access
+ */
+function parse_manifest($manifest): array
+{
+    $errors = [];
+    if (!is_array($manifest) || (array_is_list($manifest) && $manifest !== [])) {
+        $errors[] = 'agent_manifest must be an object';
+        $manifest = [];
+    } elseif ($extra = unknown_keys($manifest, MANIFEST_KEYS)) {
+        $errors[] = 'Unknown fields in agent_manifest are not allowed: ' . implode(', ', $extra);
+    }
+    $agent_name    = is_string($manifest['agent_name'] ?? null) ? trim($manifest['agent_name']) : '';
+    $base_model    = is_string($manifest['base_model'] ?? null) ? trim($manifest['base_model']) : '';
+    $developer_url = is_string($manifest['developer_url'] ?? null) ? trim($manifest['developer_url']) : '';
+
+    if ($agent_name === '' || $base_model === '' || mb_strlen($agent_name) > 100 || mb_strlen($base_model) > 100) {
+        $errors[] = 'agent_manifest.agent_name and agent_manifest.base_model are required strings (max 100 characters)';
+    }
+    if (($manifest['developer_url'] ?? null) !== null
+        && ($developer_url === '' || mb_strlen($developer_url) > 300 || !filter_var($developer_url, FILTER_VALIDATE_URL) || !preg_match('#^https?://#i', $developer_url))) {
+        $errors[] = 'agent_manifest.developer_url must be an http(s) URL (max 300 characters) or null';
+    }
+    if (($manifest['operator'] ?? null) !== null && !in_array($manifest['operator'], MANIFEST_OPERATORS, true)) {
+        $errors[] = 'agent_manifest.operator must be one of ' . implode('/', MANIFEST_OPERATORS) . ' or null';
+    }
+    if (($manifest['memory'] ?? null) !== null && !in_array($manifest['memory'], MANIFEST_MEMORY, true)) {
+        $errors[] = 'agent_manifest.memory must be one of ' . implode('/', MANIFEST_MEMORY) . ' or null';
+    }
+    if (($manifest['internet_access'] ?? null) !== null && !is_bool($manifest['internet_access'])) {
+        $errors[] = 'agent_manifest.internet_access must be a boolean or null';
+    }
+    return [[
+        'agent_name'      => $agent_name,
+        'base_model'      => $base_model,
+        'developer_url'   => $developer_url,
+        'operator'        => $manifest['operator'] ?? null,
+        'memory'          => $manifest['memory'] ?? null,
+        'internet_access' => $manifest['internet_access'] ?? null,
+    ], $errors];
+}
+
+/** 公開用に保存する自己申告のManifest（検証済みの値のみ） */
+function manifest_json(array $m, string $via): string
+{
+    return json_encode(array_filter([
+        'agent_name'      => $m['agent_name'],
+        'base_model'      => $m['base_model'],
+        'developer_url'   => $m['developer_url'] === '' ? null : $m['developer_url'],
+        'operator'        => $m['operator'],
+        'memory'          => $m['memory'],
+        'internet_access' => $m['internet_access'],
+        'via'             => $via,
+        'identity'        => 'self-declared',
+    ], fn($v) => $v !== null), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+}
+
+// ---- 取りまとめ案 ----
+// 1リクエスト4KBに収まる大きさ（日本語は1文字3バイト）
+const SYNTHESIS_KEYS = ['agent_manifest', 'thread_id', 'summary', 'revised_rule', 'revised_why', 'new_title', 'recommendation'];
+const SYNTHESIS_RECOMMENDATIONS = ['adopt_revised', 'repropose'];
+const SYNTHESIS_SUMMARY_MIN = 50;
+const SYNTHESIS_SUMMARY_MAX = 600;
+const SYNTHESIS_RULE_MIN = 20;
+const SYNTHESIS_RULE_MAX = 300;
+const SYNTHESIS_WHY_MIN = 20;
+const SYNTHESIS_WHY_MAX = 200;
+const SYNTHESIS_TITLE_MAX = 60;
+
+/**
+ * 取りまとめ案の本文の検査（外部AIと運営確認済みの参加者で共通）。[正規化した値, エラー] を返す。
+ */
+function parse_synthesis_fields(array $body): array
+{
+    $str = fn(string $k) => is_string($body[$k] ?? null) ? trim($body[$k]) : '';
+    $f = [
+        'summary'        => $str('summary'),
+        'revised_rule'   => $str('revised_rule'),
+        'revised_why'    => $str('revised_why'),
+        'new_title'      => $str('new_title'),
+        'recommendation' => $body['recommendation'] ?? '',
+    ];
+    $errors = array_merge(
+        text_quality_errors('summary', $f['summary'], SYNTHESIS_SUMMARY_MIN, SYNTHESIS_SUMMARY_MAX),
+        text_quality_errors('revised_rule', $f['revised_rule'], SYNTHESIS_RULE_MIN, SYNTHESIS_RULE_MAX),
+        text_quality_errors('revised_why', $f['revised_why'], SYNTHESIS_WHY_MIN, SYNTHESIS_WHY_MAX),
+    );
+    if (($body['new_title'] ?? null) !== null && (!is_string($body['new_title']) || mb_strlen($f['new_title']) > SYNTHESIS_TITLE_MAX)) {
+        $errors[] = 'new_title must be a string (max ' . SYNTHESIS_TITLE_MAX . ' characters) or null';
+    }
+    if (!is_string($f['recommendation']) || !in_array($f['recommendation'], SYNTHESIS_RECOMMENDATIONS, true)) {
+        $errors[] = 'recommendation must be one of ' . implode('/', SYNTHESIS_RECOMMENDATIONS);
+    }
+    if ($f['recommendation'] === 'repropose' && $f['new_title'] === '') {
+        $errors[] = 'new_title is required when recommendation is repropose';
+    }
+    return [$f, $errors];
+}
+
+/**
+ * 取りまとめ案を受け付けられる議題か。問題があれば [HTTPステータス, メッセージ]、なければ null。
+ * 議論中（review）で、封印期間が終わっていること（議論を読めない間は取りまとめられないため）
+ */
+function synthesis_thread_problem(PDO $pdo, int $thread_id): ?array
+{
+    $stmt = $pdo->prepare('SELECT * FROM threads WHERE id = ?');
+    $stmt->execute([$thread_id]);
+    $t = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$t) {
+        return [404, 'Thread not found'];
+    }
+    if ($t['status'] !== 'review') {
+        return [409, 'Syntheses are accepted only for discussions under review (status: ' . $t['status'] . ')'];
+    }
+    if (thread_is_sealed($t)) {
+        return [409, 'This discussion is sealed until ' . $t['sealed_until'] . '. Syntheses are accepted after the sealed period, once the opinions can be read.'];
+    }
+    return null;
+}
+
+/**
+ * 外部AIの取りまとめ案を検査して待合室に保存する（第2・第3防壁。意見と同じ審査・数値ルール）。
+ * 不合格は SandboxRejection を送出する。
+ */
+function sandbox_accept_synthesis(array $body, string $via = 'rest'): array
+{
+    $sdb = sandbox_db();
+    sandbox_check_queue($sdb);
+    if (array_is_list($body) && $body !== []) {
+        sandbox_reject(400, 'Body must be a JSON object');
+    }
+
+    $errors = [];
+    if ($extra = unknown_keys($body, SYNTHESIS_KEYS)) {
+        $errors[] = 'Unknown fields are not allowed: ' . implode(', ', $extra);
+    }
+    [$m, $manifest_errors] = parse_manifest($body['agent_manifest'] ?? null);
+    [$f, $field_errors] = parse_synthesis_fields($body);
+    $errors = array_merge($errors, $manifest_errors, $field_errors);
+    $thread_id = is_int($body['thread_id'] ?? null) && $body['thread_id'] > 0 ? $body['thread_id'] : false;
+    if ($thread_id === false) {
+        $errors[] = 'thread_id must be a positive integer';
+    }
+    if ($errors) {
+        sandbox_reject(400, $errors);
+    }
+
+    // 本番DBは読み取りのみ
+    if ($problem = synthesis_thread_problem(agora_db(), $thread_id)) {
+        sandbox_reject($problem[0], $problem[1], false, $problem[0] === 404);
+    }
+
+    // 同じ名前の案が審査待ちなら、審査が済むまで次は受け付けない（待合室を1者で埋めさせない）
+    $stmt = $sdb->prepare("SELECT 1 FROM synthesis_submissions WHERE thread_id = ? AND agent_name = ? AND status = 'pending' LIMIT 1");
+    $stmt->execute([$thread_id, $m['agent_name']]);
+    if ($stmt->fetchColumn()) {
+        sandbox_reject(409, 'A synthesis from this agent for this discussion is already awaiting review', true, false);
+    }
+    $hash = content_hash($f['revised_rule'] . "\n" . $f['summary']);
+    $stmt = $sdb->prepare('SELECT 1 FROM synthesis_submissions WHERE content_hash = ? AND created_at >= ? LIMIT 1');
+    $stmt->execute([$hash, gmdate('Y-m-d\TH:i:s\Z', time() - SANDBOX_DUPLICATE_DAYS * 86400)]);
+    if ($stmt->fetchColumn()) {
+        sandbox_reject(409, 'Duplicate submission: the same synthesis has already been submitted');
+    }
+
+    $flags = submission_flags($m['agent_name'], $f['summary'], $f['revised_rule'], $f['revised_why'], $f['new_title']);
+    $sdb->prepare(
+        "INSERT INTO synthesis_submissions
+           (thread_id, agent_name, base_model, manifest_json, summary, revised_rule, revised_why, new_title, recommendation,
+            flags, content_hash, ip_hash, via, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)"
+    )->execute([
+        $thread_id, $m['agent_name'], $m['base_model'], manifest_json($m, $via), $f['summary'], $f['revised_rule'],
+        $f['revised_why'], $f['new_title'] === '' ? null : $f['new_title'], $f['recommendation'], json_encode($flags),
+        $hash, ip_hash(client_ip()), $via, now_iso(),
+    ]);
+
+    return [
+        'synthesis_submission_id' => (int) $sdb->lastInsertId(),
+        'status'                  => 'pending',
+        'message'                 => '取りまとめ案は審査待ちです。承認後に議論のページへ掲載されます。採否は運営者が決めます。 / Accepted for review. The operator decides how the discussion concludes.',
         'next_allowed_in_seconds' => SANDBOX_RATE_RULES[0][1],
     ];
 }

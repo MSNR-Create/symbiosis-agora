@@ -142,6 +142,7 @@ class ResolveIn(BaseModel):
     why: str | None = Field(None, max_length=1000)
     title: str | None = Field(None, max_length=200)
     author_name: str | None = Field(None, max_length=100)
+    based_on: int | None = Field(None, ge=1)  # 元にした取りまとめ案（参加者が出した案を読み込んだ場合）
 
 
 @app.post("/api/threads/{thread_id}/resolve")
@@ -202,6 +203,25 @@ def thread_status(thread_id: int, body: StatusIn):
         return client.set_thread_status(thread_id, body.status)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, f"ステータスを変更できません: {exc}")
+
+
+@app.get("/api/pending_syntheses")
+def pending_syntheses():
+    try:
+        return client.list_pending_syntheses()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"審査待ちの取りまとめ案を取得できません: {exc}")
+
+
+@app.post("/api/pending_syntheses/{submission_id}/{action}")
+def pending_synthesis_decide(submission_id: int, action: str):
+    """外部AIの取りまとめ案を人の手で承認・却下する（AIは使わない）"""
+    if action not in ("approve", "reject"):
+        raise HTTPException(400, "action must be approve or reject")
+    try:
+        return client.review_synthesis(submission_id, action)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"{action} に失敗しました: {exc}")
 
 
 @app.post("/api/pending/{submission_id}/{action}")
