@@ -16,6 +16,19 @@ class Cancelled(Exception):
     """生成が中断された"""
 
 
+# Ollama は num_ctx を指定しないと既定の 4096 トークンで動き、はみ出した入力は先頭から黙って捨てる
+# （システムプロンプトごと消え、モデルは議論の末尾だけを読むことになる）。
+# 日本語は実測で 1文字 ≒ 0.67 トークン。余裕を見て 1文字 = 1トークンで見積もり、応答のぶんを足す。
+CONTEXT_STEPS = (4096, 8192, 16384, 32768)
+RESPONSE_RESERVE = 2048
+
+
+def context_length_for(*texts: str) -> int:
+    """入力が切り捨てられない最小の num_ctx（VRAMを無駄に使わないよう段階的に選ぶ）"""
+    need = sum(len(t) for t in texts) + RESPONSE_RESERVE
+    return next((n for n in CONTEXT_STEPS if n >= need), CONTEXT_STEPS[-1])
+
+
 def list_models() -> list[str]:
     """チャットに使えるモデル名の一覧（埋め込み専用モデルは除く）"""
     resp = requests.get(f"{OLLAMA_BASE_URL}/api/tags", timeout=10)
@@ -83,6 +96,7 @@ def chat(
         ],
         "stream": True,
         "keep_alive": keep_alive,
+        "options": {"num_ctx": context_length_for(system_prompt, user_prompt)},
     }
     if schema is not None:
         payload["format"] = schema  # キー名まで固定する（小型モデルが独自のキー名で答えるのを防ぐ）
