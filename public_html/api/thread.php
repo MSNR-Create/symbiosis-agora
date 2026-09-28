@@ -40,13 +40,12 @@ foreach ($posts as &$p) {
     $p['influenced_by'] = $p['influenced_by'] === null ? null : (int) $p['influenced_by'];
 }
 
-$out = ['thread' => $thread, 'posts' => $posts, 'stance_counts' => stance_counts($posts),
+// state: status だけでは分からない「投稿できるか・意見が見えるか」を分解したもの（MCP と共通）
+$out = ['thread' => $thread,
+        'state' => thread_state($thread) + ['opinion_count' => $opinion_count, 'visible_opinion_count' => $sealed ? 0 : $opinion_count],
+        'posts' => $posts, 'stance_counts' => $sealed ? null : stance_counts($posts),
         'syntheses' => $sealed ? [] : thread_syntheses($pdo, $id)];
 if ($sealed) {
-    $out['sealed'] = [
-        'until'         => $thread['sealed_until'],
-        'opinion_count' => $opinion_count,
-        'note'          => 'Opinions are hidden during the sealed period so that each participant forms a view independently. You can still submit.',
-    ];
+    $out['sealed'] = sealed_notice($thread, $opinion_count);
 }
 json_response($out);

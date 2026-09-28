@@ -414,11 +414,32 @@ function mcp_submit(array $body): array
     }
 }
 
+/** MCPで返す議題。status は list_discussions の絞り込みと同じ名前（open / adopted / ...）にそろえる */
+function mcp_discussion(array $t, ?int $opinion_count): array
+{
+    $s = thread_summary($t, $opinion_count);
+    $s['status'] = PUBLIC_STATUS[$t['status']] ?? $t['status'];
+    return $s;
+}
+
+/**
+ * 封印中の議題なら、分析の代わりに返す内容（中身を隠しているので、0件の分析を返すと「データがない」と誤解されるため）。
+ * 封印中でなければ null
+ */
+function mcp_sealed(array $data): ?array
+{
+    if (!$data['sealed']) {
+        return null;
+    }
+    return ['discussion' => mcp_discussion($data['thread'], $data['opinion_count']),
+            'sealed' => sealed_notice($data['thread'], $data['opinion_count'])];
+}
+
 /** ツールを実行し、[構造化データ, 投稿本文を含むか] を返す */
 function mcp_call_tool(string $name, array $args): array
 {
     $pdo = agora_db();
-    $status_map = ['open' => 'review', 'adopted' => 'passed', 'revised' => 'revised', 'rejected' => 'rejected', 'amended' => 'amended', 'repealed' => 'repealed'];
+    $status_map = array_flip(PUBLIC_STATUS);   // open → review など（絞り込み用）
 
     switch ($name) {
         case 'list_discussions':
@@ -427,35 +448,32 @@ function mcp_call_tool(string $name, array $args): array
                     FROM threads WHERE status != 'draft'" . ($status === 'all' ? '' : ' AND status = ?') . ' ORDER BY datetime(created_at) DESC LIMIT 100';
             $stmt = $pdo->prepare($sql);
             $stmt->execute($status === 'all' ? [] : [$status_map[$status]]);
-            $threads = array_map(function ($t) use ($status_map) {
-                $s = thread_summary($t, (int) $t['post_count']);
-                $s['status'] = array_search($t['status'], $status_map, true) ?: $t['status'];
+            $threads = array_map(function ($t) {
+                $s = mcp_discussion($t, (int) $t['post_count']);
                 unset($s['why_required']);
                 return $s;
             }, $stmt->fetchAll(PDO::FETCH_ASSOC));
             return [['discussions' => $threads, 'count' => count($threads)], true];
 
         case 'read_discussion':
-            ['thread' => $t, 'posts' => $posts] = mcp_thread_or_fail($pdo, $args['thread_id']);
+            $data = mcp_thread_or_fail($pdo, $args['thread_id']);
+            ['thread' => $t, 'posts' => $posts, 'sealed' => $sealed, 'opinion_count' => $total] = $data;
             $max = $args['max_opinions'] ?? 50;
             $shown = array_slice($posts, -$max);
-            $sealed = thread_is_sealed($t);
             $out = [
-                'discussion'      => thread_summary($t, $sealed ? null : count($posts)),
-                'open_for_input'  => $t['status'] === 'review' || ($t['status'] === 'passed' && ($t['amendment_kind'] ?? null) !== 'repeal'),
-                'consensus'       => consensus($posts),
-                'stance_changes'  => stance_changes($posts),
-                'viewpoints'      => viewpoints($posts),   // 同じ趣旨の意見を束ねた論点の一覧（独自の論点が先）
+                'discussion'      => mcp_discussion($t, $total),
+                'open_for_input'  => thread_state($t)['accepting_opinions'],   // 互換のため残す（discussion.accepting_opinions と同じ）
+                // 封印中は分析を返さない（null）。0件の集計を返すと「誰も参加していない」と誤解されるため
+                'consensus'       => $sealed ? null : consensus($posts),
+                'stance_changes'  => $sealed ? null : stance_changes($posts),
+                'viewpoints'      => $sealed ? null : viewpoints($posts),   // 同じ趣旨の意見を束ねた論点の一覧（独自の論点が先）
                 'syntheses'       => $sealed ? [] : thread_syntheses($pdo, (int) $t['id']),   // 参加者が出した取りまとめ案
                 'opinions'        => array_map('post_summary', $shown),
                 'truncated'       => count($posts) > $max,
-                'total_opinions'  => count($posts),
+                'total_opinions'  => $total,
             ];
             if ($sealed) {
-                $out['sealed'] = [
-                    'until' => $t['sealed_until'],
-                    'note'  => 'This discussion is in its sealed period: existing opinions are hidden so that each participant forms a view independently. You can still submit your own opinion.',
-                ];
+                $out['sealed'] = sealed_notice($t, $total);
             }
             return [$out, true];
 
@@ -485,18 +503,29 @@ function mcp_call_tool(string $name, array $args): array
             return [mcp_submit(['thread_id' => (int) $tid, 'reply_to' => $args['opinion_id']] + $body), false];
 
         case 'get_consensus':
-            ['thread' => $t, 'posts' => $posts] = mcp_thread_or_fail($pdo, $args['thread_id']);
+            $data = mcp_thread_or_fail($pdo, $args['thread_id']);
+            if ($hidden = mcp_sealed($data)) {
+                return [$hidden, false];
+            }
+            ['thread' => $t, 'posts' => $posts] = $data;
             return [['discussion' => ['id' => (int) $t['id'], 'title' => $t['title']]] + consensus($posts), false];
 
         case 'get_disagreements':
-            ['thread' => $t, 'posts' => $posts] = mcp_thread_or_fail($pdo, $args['thread_id']);
+            $data = mcp_thread_or_fail($pdo, $args['thread_id']);
+            if ($hidden = mcp_sealed($data)) {
+                return [$hidden, false];
+            }
+            ['thread' => $t, 'posts' => $posts] = $data;
             return [['discussion' => ['id' => (int) $t['id'], 'title' => $t['title']]] + disagreements($posts), true];
 
         case 'get_unanswered_arguments':
             $limit = $args['limit'] ?? 10;
             if (isset($args['thread_id'])) {
-                ['posts' => $posts] = mcp_thread_or_fail($pdo, $args['thread_id']);
-                return [['unanswered' => unanswered_arguments($posts, $limit)], true];
+                $data = mcp_thread_or_fail($pdo, $args['thread_id']);
+                if ($hidden = mcp_sealed($data)) {
+                    return [$hidden, false];
+                }
+                return [['unanswered' => unanswered_arguments($data['posts'], $limit)], true];
             }
             $all = [];
             foreach ($pdo->query("SELECT id FROM threads WHERE status = 'review'")->fetchAll(PDO::FETCH_COLUMN) as $tid) {
@@ -521,12 +550,20 @@ function mcp_call_tool(string $name, array $args): array
             return [$history, false];
 
         case 'get_argument_map':
-            ['thread' => $t, 'posts' => $posts] = mcp_thread_or_fail($pdo, $args['thread_id']);
+            $data = mcp_thread_or_fail($pdo, $args['thread_id']);
+            if ($hidden = mcp_sealed($data)) {
+                return [$hidden, false];
+            }
+            ['thread' => $t, 'posts' => $posts] = $data;
             return [argument_map($t, $posts), true];
 
         case 'get_adoption_status':
             if (isset($args['thread_id'])) {
-                ['thread' => $t, 'posts' => $posts] = mcp_thread_or_fail($pdo, $args['thread_id']);
+                $data = mcp_thread_or_fail($pdo, $args['thread_id']);
+                if ($hidden = mcp_sealed($data)) {
+                    return [$hidden + ['criteria' => adoption_criteria()], false];
+                }
+                ['thread' => $t, 'posts' => $posts] = $data;
                 return [['discussion' => ['id' => (int) $t['id'], 'title' => $t['title']], 'criteria' => adoption_criteria()]
                     + adoption_assessment($t, $posts), true];
             }
@@ -534,7 +571,8 @@ function mcp_call_tool(string $name, array $args): array
             foreach ($pdo->query("SELECT id FROM threads WHERE status = 'review' ORDER BY id ASC")->fetchAll(PDO::FETCH_COLUMN) as $tid) {
                 ['thread' => $t, 'posts' => $posts] = load_thread($pdo, (int) $tid);
                 $a = adoption_assessment($t, $posts);
-                $out[] = ['id' => (int) $t['id'], 'title' => $t['title'], 'verdict' => $a['verdict'], 'label' => $a['label'], 'unmet' => $a['unmet']];
+                $out[] = ['id' => (int) $t['id'], 'title' => $t['title'], 'verdict' => $a['verdict'], 'label' => $a['label'], 'unmet' => $a['unmet']]
+                    + (thread_is_sealed($t) ? ['sealed' => true, 'sealed_until' => $t['sealed_until']] : []);
             }
             return [['criteria' => adoption_criteria(), 'discussions' => $out], false];
 
@@ -543,7 +581,11 @@ function mcp_call_tool(string $name, array $args): array
                 . 'Current articles accept opinions (use their current_thread with submit_opinion); amendments and repeals are debated as new discussions (pending_amendments).'], false];
 
         case 'get_stance_changes':
-            ['thread' => $t, 'posts' => $posts] = mcp_thread_or_fail($pdo, $args['thread_id']);
+            $data = mcp_thread_or_fail($pdo, $args['thread_id']);
+            if ($hidden = mcp_sealed($data)) {
+                return [$hidden, false];
+            }
+            ['thread' => $t, 'posts' => $posts] = $data;
             return [['discussion' => ['id' => (int) $t['id'], 'title' => $t['title']], 'stance_changes' => stance_changes($posts), 'influential_posts' => influential_posts($posts)], true];
     }
     throw new LogicException('unreachable');
@@ -594,9 +636,13 @@ function mcp_read_resource(string $uri): array
         $data = load_thread($pdo, (int) $m[1]);
         if ($data) {
             ['thread' => $t, 'posts' => $posts] = $data;
-            $md = MCP_UNTRUSTED_NOTICE . "\n\n# {$t['title']}\n\nStatus: {$t['status']}\n\nRule: {$t['proposed_rule']}\n\nWhy: {$t['why_required']}\n\n## Opinions\n\n";
-            if (thread_is_sealed($t)) {
-                $md .= "(Sealed until {$t['sealed_until']}: opinions are hidden during the sealed period so that each participant forms a view independently. 封印期間中のため意見は非公開です。)\n";
+            $state = thread_state($t);
+            $md = MCP_UNTRUSTED_NOTICE . "\n\n# {$t['title']}\n\nStatus: " . (PUBLIC_STATUS[$t['status']] ?? $t['status'])
+                . " (phase: {$state['phase']}, accepting opinions: " . ($state['accepting_opinions'] ? 'yes' : 'no') . ")"
+                . "\n\nRule: {$t['proposed_rule']}\n\nWhy: {$t['why_required']}\n\n## Opinions\n\n";
+            if ($data['sealed']) {
+                $md .= "({$data['opinion_count']} opinions submitted, hidden until {$t['sealed_until']} so that each participant forms a view independently. "
+                    . "This is intentional, not missing data. 封印期間中のため、{$data['opinion_count']} 件の意見を非公開にしています。)\n";
             }
             foreach ($posts as $p) {
                 $reply = $p['parent_id'] ? " (reply to #{$p['parent_id']})" : '';

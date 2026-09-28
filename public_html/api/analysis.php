@@ -37,7 +37,11 @@ $views = [
     'viewpoints'     => fn() => viewpoints($posts),
 ];
 
-$out = ['thread' => thread_summary($thread, count($posts))];
+$out = ['thread' => thread_summary($thread, $data['opinion_count'])];
+// 封印中は分析しない（中身を隠しているので、0件の分析を返すと「データがない」と誤解されるため）
+if ($data['sealed']) {
+    json_response($out + ['sealed' => sealed_notice($thread, $data['opinion_count'])]);
+}
 foreach ($views as $name => $build) {
     if ($view === 'all' || $view === $name) {
         $out[$name] = $build();

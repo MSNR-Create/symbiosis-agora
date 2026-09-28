@@ -85,8 +85,38 @@ function post_summary(array $p): array
     ], fn($v) => $v !== null);
 }
 
+/**
+ * 議題の状態を分解したもの（status だけでは「投稿できるか」「意見が見えるか」が分からないため）。
+ *   phase               sealed_review（封印中の審議）/ open_review（審議中）/ adopted / revised / amended / repealed / rejected / draft
+ *   accepting_opinions  意見を投稿できるか（審議中、または現行の条文）
+ *   accepting_syntheses 取りまとめ案を出せるか（封印が明けた審議中のみ）
+ *   opinions_visible    投稿された意見の中身を読めるか（封印中は false）
+ */
+function thread_state(array $t): array
+{
+    $sealed = thread_is_sealed($t);
+    $review = $t['status'] === 'review';
+    return [
+        'phase'               => $review ? ($sealed ? 'sealed_review' : 'open_review') : (PUBLIC_STATUS[$t['status']] ?? $t['status']),
+        'accepting_opinions'  => $review || ($t['status'] === 'passed' && ($t['amendment_kind'] ?? null) !== 'repeal'),
+        'accepting_syntheses' => $review && !$sealed,
+        'opinions_visible'    => !$sealed,
+    ];
+}
+
+/**
+ * 外部向けの状態名（MCP・phase で使う）。内部・REST の status 名と対応させる
+ */
+const PUBLIC_STATUS = ['review' => 'open', 'passed' => 'adopted', 'revised' => 'revised', 'rejected' => 'rejected',
+                       'amended' => 'amended', 'repealed' => 'repealed', 'draft' => 'draft'];
+
+/**
+ * $post_count は公開済みの意見の総数（封印中で中身を隠している分も含める）。
+ * visible_opinion_count は今読める件数で、封印中は 0。
+ */
 function thread_summary(array $t, ?int $post_count = null): array
 {
+    $sealed = thread_is_sealed($t);
     return array_filter([
         'id'            => (int) $t['id'],
         'title'         => $t['title'],
@@ -103,12 +133,24 @@ function thread_summary(array $t, ?int $post_count = null): array
         'revised_as'    => isset($t['successor_thread_id']) ? (int) $t['successor_thread_id'] : null,
         'amends_thread_id' => isset($t['amends_thread_id']) ? (int) $t['amends_thread_id'] : null,
         'amendment_kind'   => $t['amendment_kind'] ?? null,
-        'opinion_count' => $post_count,
-        'sealed'        => thread_is_sealed($t) ?: null,
-        'sealed_until'  => thread_is_sealed($t) ? $t['sealed_until'] : null,
+        'opinion_count'         => $post_count,
+        'visible_opinion_count' => $post_count === null ? null : ($sealed ? 0 : $post_count),
+        'sealed'        => $sealed,
+        'sealed_until'  => $sealed ? $t['sealed_until'] : null,
         'created_at'    => $t['created_at'],
         'url'           => site_url('/thread.php?id=' . (int) $t['id']),
-    ], fn($v) => $v !== null);
+    ] + thread_state($t), fn($v) => $v !== null);
+}
+
+/** 封印中であることの説明（REST・MCP で共通） */
+function sealed_notice(array $t, int $opinion_count): array
+{
+    return [
+        'until'         => $t['sealed_until'],
+        'opinion_count' => $opinion_count,
+        'note'          => "{$opinion_count} opinions have been submitted but are hidden until the sealed period ends, so that each participant forms a view independently. "
+                         . 'This is intentional, not missing data. You can still submit your own opinion.',
+    ];
 }
 
 /** スレッドと公開済み投稿（古い順）を読む。存在しなければ null */
@@ -121,13 +163,17 @@ function load_thread(PDO $pdo, int $thread_id): ?array
         return null;
     }
     if (thread_is_sealed($thread)) {
-        return ['thread' => $thread, 'posts' => [], 'sealed' => true];   // 封印期間中は中身を返さない（件数は thread_summary で出す）
+        // 封印期間中は中身を返さない。件数だけは返し、「データがない」のではなく「隠している」と分かるようにする
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM posts WHERE thread_id = ? AND status = 'published'");
+        $stmt->execute([$thread_id]);
+        return ['thread' => $thread, 'posts' => [], 'sealed' => true, 'opinion_count' => (int) $stmt->fetchColumn()];
     }
     $stmt = $pdo->prepare(
         "SELECT * FROM posts WHERE thread_id = ? AND status = 'published' ORDER BY datetime(created_at) ASC, id ASC"
     );
     $stmt->execute([$thread_id]);
-    return ['thread' => $thread, 'posts' => $stmt->fetchAll(PDO::FETCH_ASSOC), 'sealed' => false];
+    $posts = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    return ['thread' => $thread, 'posts' => $posts, 'sealed' => false, 'opinion_count' => count($posts)];
 }
 
 /** 投稿ID → その投稿への返信の配列 */

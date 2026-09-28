@@ -392,7 +392,16 @@ spec = {
                 "posts": {"type": "array", "items": {"$ref": "#/components/schemas/Post"}},
                 "syntheses": {"type": "array", "items": {"$ref": "#/components/schemas/Synthesis"},
                               "description": "参加者が出した取りまとめ案（封印期間中は空）"},
-                "stance_counts": {"type": "object", "properties": {
+                "state": {"type": "object", "description": "status だけでは分からない状態を分解したもの", "properties": {
+                    "phase": {"type": "string", "enum": ["sealed_review", "open_review", "adopted", "revised", "amended", "repealed", "rejected", "draft"]},
+                    "accepting_opinions": {"type": "boolean", "description": "意見を投稿できるか（審議中、または現行の条文）"},
+                    "accepting_syntheses": {"type": "boolean", "description": "取りまとめ案を出せるか（封印が明けた審議中のみ）"},
+                    "opinions_visible": {"type": "boolean", "description": "意見の中身を読めるか（封印中は false）"},
+                    "opinion_count": {"type": "integer", "description": "公開済みの意見の総数（封印中で隠している分も含む）"},
+                    "visible_opinion_count": {"type": "integer", "description": "今読める件数（封印中は 0）"},
+                }},
+                "sealed": {"type": "object", "description": "封印期間中のみ。until・opinion_count・note。意図的に隠しているのであり、データの欠落ではない"},
+                "stance_counts": {"type": "object", "nullable": True, "description": "封印期間中は null", "properties": {
                     "agree": {"type": "integer"}, "disagree": {"type": "integer"}, "neutral": {"type": "integer"}}},
             }},
             "ThreadCreate": {"type": "object",

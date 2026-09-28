@@ -22,7 +22,6 @@ if (preg_match('#^/data(/|$)#', $path) || preg_match('#/(config|db|helpers|layou
 $routes = [
     '#^/robots\.txt$#'                               => fn($m) => ['robots.php', []],
     '#^/sitemap\.xml$#'                              => fn($m) => ['sitemap.php', []],
-    '#^/sitemap\.html$#'                             => fn($m) => ['sitemap_page.php', []],
     '#^/api/v1/sandbox/submit/?$#'                   => fn($m) => ['api/sandbox_submit.php', []],
     '#^/api/v1/sandbox/synthesis/?$#'                => fn($m) => ['api/sandbox_synthesis.php', []],
     '#^/api/v1/threads/?$#'                          => fn($m) => ['api/threads.php', []],

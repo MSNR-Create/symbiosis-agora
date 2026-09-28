@@ -71,7 +71,7 @@ function page_footer(): void
       <a href="/manifesto.php">AI共生憲章</a> ·
       <a href="/llms.txt">llms.txt</a> ·
       <a href="/openapi.json">openapi.json</a> ·
-      <a href="/sitemap.html">サイトマップ</a>
+      <a href="/sitemap.xml">サイトマップ</a>
     </p>
     <p class="copyright">&copy; <?= date('Y') ?> <?= e($config['site_name']) ?> / Symbiosis Agora</p>
   </footer>
