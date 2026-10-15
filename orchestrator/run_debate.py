@@ -14,6 +14,8 @@ if __name__ == "__main__":
     parser.add_argument("--models", help="使うモデルをカンマ区切りで指定（例: gemma2:9b,qwen2.5:7b-instruct）。省略時は config.json の models")
     parser.add_argument("--web", action="store_true", help="議論前にWeb検索（DuckDuckGo）して参考資料を与える")
     parser.add_argument("--query", help="Web検索のクエリ（省略時はスレッドのタイトル）")
+    parser.add_argument("--positions", action="store_true",
+                        help="各モデルに立場（positions.json）を割り当て、周ごとに入れ替える（賛否は割り当てない）")
     parser.add_argument("--no-blind", dest="blind", action="store_false",
                         help="1周目から他の参加者の意見を見せる（既定では1周目は独立して判断させる）")
     args = parser.parse_args()
@@ -31,5 +33,6 @@ if __name__ == "__main__":
         web={"enabled": args.web, "query": args.query},
         on_event=print_event,
         blind_first_round=args.blind,
+        assign_position=args.positions,
     )
     sys.exit(run_job_cli(job))

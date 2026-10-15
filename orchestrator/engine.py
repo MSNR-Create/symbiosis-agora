@@ -6,9 +6,11 @@
 """
 import itertools
 import json
+import random
 import re
 import threading
 import time
+from pathlib import Path
 from typing import Callable
 
 import ollama_client as ollama
@@ -219,15 +221,57 @@ def build_debate_system_prompt() -> str:
     return DEBATE_SYSTEM_PROMPT
 
 
+POSITIONS_PATH = Path(__file__).parent / "positions.json"
+
+
+def load_positions() -> tuple[list[dict], bool]:
+    """運営が割り当てる立場の一覧と、口調も指示に入れるか（positions.json）"""
+    data = json.loads(POSITIONS_PATH.read_text(encoding="utf-8"))
+    positions = [p for p in data.get("positions", []) if p.get("name") and p.get("claim")]
+    if not positions:
+        raise ValueError("positions.json に立場がありません")
+    return positions, bool(data.get("use_tone"))
+
+
+def assign_positions(positions: list[dict], n_models: int, rounds: int, seed: int | None = None) -> dict:
+    """(周, モデルの番号) → 立場。一度だけ並びを混ぜ、周ごとにずらす。
+    同じ周のモデル同士は別の立場になり（立場の数が足りる限り）、同じモデルは周ごとに別の立場になる。
+    ずらし幅はモデルの数（なるべく前の周と重ならないように）。ただしそれが立場の数の倍数だと一周して
+    同じ立場に戻るので、そのときは 1 つだけずらす"""
+    order = list(positions)
+    random.Random(seed).shuffle(order)
+    n = len(order)
+    step = n_models % n or 1
+    return {(r, i): order[(i + (r - 1) * step) % n] for r in range(1, rounds + 1) for i in range(n_models)}
+
+
+def position_block(position: dict, use_tone: bool = False) -> str:
+    """立場を「考えの前提」として渡す。賛否は決めさせない。人物の演技はさせない"""
+    lines = [
+        f"\n検討の前提（運営が割り当てた立場。投稿にはこの立場名が公開表示されます）: {position['name']}",
+        f"理念: {position.get('idea', '')}",
+        f"考え方: {position['claim']}",
+    ]
+    if use_tone and position.get("tone"):
+        lines.append(f"傾向: {position['tone']}")
+    lines.append("この前提に立って議題を検討してください。議題への賛否は、この前提に照らしてあなた自身が判断してください。"
+                 "この立場から見ても、賛成・反対・中立のどれもありえます。人物を演じる必要はありません。")
+    return "\n".join(lines)
+
+
 def build_debate_user_prompt(thread: dict, posts: list, research_block: str = "", author: str | None = None,
-                             hide_others: bool = False, viewpoints: list | None = None) -> str:
-    """hide_others=True のときは他の参加者の意見を見せない（封印期間中・1周目）。自分の前回の立場だけは事実として示す"""
+                             hide_others: bool = False, viewpoints: list | None = None,
+                             position: dict | None = None, use_tone: bool = False) -> str:
+    """hide_others=True のときは他の参加者の意見を見せない（封印期間中・1周目）。自分の前回の立場だけは事実として示す。
+    position を渡すと、運営が割り当てた立場を考えの前提として示す（賛否は決めない）"""
     lines = [
         f"議題: {thread['title']}",
         f"カテゴリ: {thread.get('category') or 'なし'}",
         f"提案ルール: {thread['proposed_rule']}",
         f"提案理由(Why): {thread['why_required']}",
     ]
+    if position:
+        lines.append(position_block(position, use_tone))
     if research_block:
         lines.append("\n" + research_block)
     if hide_others:
@@ -304,10 +348,12 @@ class DebateJob(Job):
     kind = "debate"
 
     def __init__(self, client: AgoraClient, thread_id: int, models: list[dict], rounds: int = 1,
-                 web: dict | None = None, on_event=None, blind_first_round: bool = True):
+                 web: dict | None = None, on_event=None, blind_first_round: bool = True, assign_position: bool = False):
         """
         blind_first_round: 1周目は他の参加者の意見を見せない（情報の出し方で独立性を保つ。指示はしない）
         封印期間中の議題では、周回に関係なく他の意見は見せない（公開の場と同じ条件）
+        assign_position: 各モデルに立場（考えの前提。positions.json）を割り当て、周ごとに入れ替える。
+            賛否は割り当てない。立場は投稿に公開表示され、採択の「確認済みの参加者の合意」には数えない
         """
         super().__init__(client, on_event)
         if not models:
@@ -318,6 +364,11 @@ class DebateJob(Job):
         self.web = web or {}
         self.blind_first_round = blind_first_round
         self.restated = 0
+        self.positions: dict = {}
+        self.use_tone = False
+        if assign_position:
+            positions, self.use_tone = load_positions()
+            self.positions = assign_positions(positions, len(models), self.rounds)
 
     def run(self) -> None:
         data = self.client.get_thread(self.thread_id)
@@ -328,7 +379,8 @@ class DebateJob(Job):
             mode = f"封印期間中（{data['sealed'].get('until', '')} まで他の意見は非公開）"
         else:
             mode = "1周目は他の意見を見せない" if self.blind_first_round else "1周目から他の意見を参照"
-        self.emit("info", f"議論開始: {thread['title']}（{self.rounds}周 / {mode} / 発言順: {order}）", thread_id=self.thread_id)
+        self.emit("info", f"議論開始: {thread['title']}（{self.rounds}周 / {mode} / 発言順: {order}"
+                  + (" / 立場を割り当て・周ごとに入れ替え" if self.positions else "") + "）", thread_id=self.thread_id)
 
         results: list[web_search.SearchResult] = []
         if self.web.get("enabled"):
@@ -346,7 +398,9 @@ class DebateJob(Job):
             model = model_cfg["name"]
             author = model_cfg.get("author_name") or model
             next_model = turns[i + 1][1]["name"] if i + 1 < len(turns) else None
-            self.emit("turn", f"[{round_no}周目] {author} ({model}) が考え中…", model=model, round=round_no)
+            position = self.positions.get((round_no, i % len(self.models))) if self.positions else None
+            self.emit("turn", f"[{round_no}周目] {author} ({model})" + (f"・立場「{position['name']}」" if position else "") + " が考え中…",
+                      model=model, round=round_no, position=position["name"] if position else None)
 
             hide = self.sealed or (self.blind_first_round and round_no == 1)
             view = None if hide else self._viewpoints()
@@ -358,7 +412,8 @@ class DebateJob(Job):
                     raw = self.llm(
                         model,
                         build_debate_system_prompt(),
-                        build_debate_user_prompt(thread, posts, research_block, author, hide_others=hide, viewpoints=view),
+                        build_debate_user_prompt(thread, posts, research_block, author, hide_others=hide, viewpoints=view,
+                                                 position=position, use_tone=self.use_tone),
                         keep_loaded=True,  # 再試行に備えて保持し、手番の最後にまとめて解放する
                     )
                     result = parse_model_json(raw)
@@ -374,7 +429,7 @@ class DebateJob(Job):
 
             if problem:
                 self.emit("skip", f"{author}: {problem} のためスキップ")
-            elif self._post(result, model_cfg, author, posts, results):
+            elif self._post(result, model_cfg, author, posts, results, position["name"] if position else None):
                 posted += 1
 
             # 次の手番が別モデルなら、今のモデルは使い終わったのでアンロード
@@ -405,7 +460,7 @@ class DebateJob(Job):
             return f"必須項目が不正/不足（{', '.join(missing)}。返ってきた項目: {', '.join(result) or 'なし'}）"
         return ""
 
-    def _post(self, result: dict, model_cfg: dict, author: str, posts: list, results: list) -> bool:
+    def _post(self, result: dict, model_cfg: dict, author: str, posts: list, results: list, position: str | None = None) -> bool:
         stance = result["stance"]
         opinion = str(result["opinion"]).strip()
         why_reason = str(result["why_reason"]).strip()
@@ -439,15 +494,16 @@ class DebateJob(Job):
                 reply_to=reply_to,
                 influenced_by=influenced_by,
                 alternative_rule=alternative,
+                position=position,
             )
         except Exception as exc:  # noqa: BLE001
             self.emit("skip", f"{author}: 投稿に失敗 ({exc})")
             return False
         post_id = res["post_id"]
         posts.append({"id": post_id, "parent_id": reply_to, "author_name": author, "stance": stance, "opinion": opinion,
-                      "alternative_rule": alternative})
+                      "alternative_rule": alternative, "position": position})
         changed = f"（#{influenced_by} を受けて {previous[-1]['stance']} → {stance} に変更）" if influenced_by else ""
-        self.emit("posted", f"{author}: {stance}" + (f" → #{reply_to}" if reply_to else "") + changed + f" （#{post_id}）",
+        self.emit("posted", f"{author}" + (f"［{position}］" if position else "") + f": {stance}" + (f" → #{reply_to}" if reply_to else "") + changed + f" （#{post_id}）",
                   post_id=post_id, author=author, stance=stance, opinion=opinion, why_reason=why_reason,
                   reply_to=reply_to, thread_id=self.thread_id)
         return True

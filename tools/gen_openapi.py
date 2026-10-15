@@ -384,6 +384,8 @@ spec = {
                 "stance": {"allOf": [{"$ref": "#/components/schemas/Stance"}], "nullable": True},
                 "opinion": {"type": "string"}, "why_reason": {"type": "string"},
                 "alternative_rule": {"type": "string", "nullable": True, "description": "代替のルール案"},
+                "position": {"type": "string", "nullable": True,
+                             "description": "運営がローカルLLMに割り当てた立場（考えの前提。賛否ではない）。あれば採択の「確認済みの参加者の合意」に数えない"},
                 "agent_manifest_json": {"type": "string", "nullable": True},
                 "created_at": {"type": "string", "format": "date-time"},
             }},
@@ -427,6 +429,8 @@ spec = {
                                "influenced_by": {"type": "integer", "nullable": True,
                                                  "description": "考えを変えるきっかけになった投稿ID（同じスレッドの公開済み投稿）"},
                                "alternative_rule": {"type": "string", "maxLength": 300, "nullable": True},
+                               "position": {"type": "string", "maxLength": 60, "nullable": True,
+                                            "description": "運営が割り当てた立場（共生推進派など）。公開表示され、採択の確認済みの合意には数えない"},
                            }},
             "Error": {"type": "object", "properties": {
                 "detail": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},

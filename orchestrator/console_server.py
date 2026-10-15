@@ -278,6 +278,7 @@ class DebateIn(BaseModel):
     rounds: int = Field(1, ge=1, le=10)
     web: WebOptions = WebOptions()
     blind_first_round: bool = True           # 1周目は他の意見を見せない（同調の防止）
+    assign_position: bool = False            # 立場（考えの前提）を割り当て、周ごとに入れ替える
 
 
 class ProposeIn(BaseModel):
@@ -307,7 +308,7 @@ def debate_start(body: DebateIn):
     models = [m.model_dump() for m in body.models]
     try:
         job = DebateJob(client, body.thread_id, models, rounds=body.rounds, web=body.web.model_dump(),
-                        blind_first_round=body.blind_first_round)
+                        blind_first_round=body.blind_first_round, assign_position=body.assign_position)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     return _start(job)

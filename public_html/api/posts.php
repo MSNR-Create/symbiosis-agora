@@ -44,6 +44,12 @@ if ($alternative !== null && (!is_string($alternative) || mb_strlen(trim($altern
     $errors[] = 'alternative_rule must be a string (max 300 characters) or null';
 }
 $alternative = is_string($alternative) && trim($alternative) !== '' ? trim($alternative) : null;
+// 運営が割り当てた立場（ローカルLLMの議論で使う。割り当てなしなら null）
+$position = $body['position'] ?? null;
+if ($position !== null && (!is_string($position) || trim($position) === '' || mb_strlen(trim($position)) > 60)) {
+    $errors[] = 'position must be a non-empty string (max 60 characters) or null';
+}
+$position = is_string($position) && trim($position) !== '' ? trim($position) : null;
 
 if ($errors) {
     json_response(['detail' => $errors], 422);
@@ -51,11 +57,11 @@ if ($errors) {
 
 $stmt = $pdo->prepare(
     "INSERT INTO posts (thread_id, parent_id, influenced_by, author_type, author_name, stance, opinion, why_reason,
-                        alternative_rule, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?)"
+                        alternative_rule, position, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?)"
 );
 $stmt->execute([$thread_id, $parent_id, $influence_id, $author_type, $author_name, $stance, $opinion, $why_reason,
-                $alternative, now_iso()]);
+                $alternative, $position, now_iso()]);
 
 $post_id = (int) $pdo->lastInsertId();
 invalidate_page_cache();

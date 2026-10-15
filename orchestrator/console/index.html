@@ -47,6 +47,8 @@
 
         <fieldset class="field web-opts">
           <label class="check"><input type="checkbox" id="blind-first" checked> 1周目は他の意見を見せない</label>
+          <label class="check"><input type="checkbox" id="assign-position"> 立場を割り当てる（周ごとに入れ替え）
+            <span class="hint">共生推進派・慎重発展派などの「考えの前提」を各モデルに渡します。賛否は割り当てません。立場は投稿に公開表示され、採択の「確認済みの参加者の合意」には数えません（orchestrator/positions.json で編集）</span></label>
           <p class="hint">モデルには議題と投稿の形式だけを渡し、考え方や役割は指示しません。封印期間中の議題では、周回に関係なく他の意見は見えません。</p>
         </fieldset>
 
@@ -140,6 +142,6 @@
     </section>
   </main>
 
-  <script src="/static/console.js?v=2" defer></script>
+  <script src="/static/console.js?v=3" defer></script>
 </body>
 </html>

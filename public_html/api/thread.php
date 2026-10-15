@@ -22,7 +22,7 @@ $thread['id'] = (int) $thread['id'];
 
 $stmt = $pdo->prepare(
     "SELECT id, thread_id, parent_id, influenced_by, author_type, author_name, stance, opinion, why_reason,
-            alternative_rule, agent_manifest_json, status, created_at
+            alternative_rule, position, agent_manifest_json, status, created_at
      FROM posts WHERE thread_id = ? AND status = 'published' ORDER BY datetime(created_at) ASC, id ASC"
 );
 $stmt->execute([$id]);

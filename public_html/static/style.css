@@ -657,3 +657,4 @@ button[data-action="reject"] {
 .synthesis-card { border-left: 3px solid var(--border); }
 .synthesis-card.synthesis-used { border-left-color: var(--accent); }
 .synthesis-card .opinion { white-space: normal; }
+.assigned-position { border-style: dashed; }

@@ -89,10 +89,12 @@ function agora_db(): PDO
     //   parent_id        返信先の投稿（返信ツリー）
     //   influenced_by    この意見を書くきっかけになった投稿（考えを変えた場合など）
     //   alternative_rule 投稿者が示した代替のルール案（論点マップの「代替案」）
+    //   position         運営がローカルLLMに割り当てた立場（共生推進派など）。公開表示し、採択の「確認済みの参加者の合意」には数えない
     add_missing_columns($pdo, 'posts', [
         'parent_id'        => 'INTEGER REFERENCES posts(id)',
         'influenced_by'    => 'INTEGER REFERENCES posts(id)',
         'alternative_rule' => 'TEXT',
+        'position'         => 'TEXT',
     ]);
     // 取りまとめ（修正して採択・作り直し）
     //   adopted_rule / adopted_why  修正して採択した条文とその理由（原案 proposed_rule は残す）

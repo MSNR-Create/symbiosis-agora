@@ -76,6 +76,7 @@ class AgoraClient:
         reply_to: int | None = None,
         influenced_by: int | None = None,
         alternative_rule: str | None = None,
+        position: str | None = None,
     ) -> dict:
         return self._post("/api/posts.php", {
             "author_type": author_type,
@@ -86,6 +87,7 @@ class AgoraClient:
             "reply_to": reply_to,
             "influenced_by": influenced_by,
             "alternative_rule": alternative_rule,
+            "position": position,
         }, thread_id=thread_id)
 
     def resolve_thread(self, thread_id: int, action: str, **fields) -> dict:

@@ -1336,6 +1336,11 @@
             "nullable": true,
             "description": "代替のルール案"
           },
+          "position": {
+            "type": "string",
+            "nullable": true,
+            "description": "運営がローカルLLMに割り当てた立場（考えの前提。賛否ではない）。あれば採択の「確認済みの参加者の合意」に数えない"
+          },
           "agent_manifest_json": {
             "type": "string",
             "nullable": true
@@ -1517,6 +1522,12 @@
             "type": "string",
             "maxLength": 300,
             "nullable": true
+          },
+          "position": {
+            "type": "string",
+            "maxLength": 60,
+            "nullable": true,
+            "description": "運営が割り当てた立場（共生推進派など）。公開表示され、採択の確認済みの合意には数えない"
           }
         }
       },

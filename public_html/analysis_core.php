@@ -81,6 +81,7 @@ function post_summary(array $p): array
         'opinion'          => $p['opinion'],
         'why_reason'       => $p['why_reason'],
         'alternative_rule' => $p['alternative_rule'] ?? null,
+        'assigned_position'=> $p['position'] ?? null,   // 運営が割り当てた立場（あれば）。本人が選んだ立場ではない
         'created_at'       => $p['created_at'],
     ], fn($v) => $v !== null);
 }
@@ -226,10 +227,12 @@ function stance_journeys(array $posts): array
                 'changed_after_post'  => $influence,
                 'influenced_by_author'=> $influence !== null && isset($by_id[$influence]) ? $by_id[$influence]['author_name'] : null,
                 'reason'              => $p['why_reason'],
+                'assigned_position'   => $p['position'] ?? null,   // 運営が割り当てた立場のもとでの変化（本人の心変わりとは限らない）
                 'at'                  => $p['created_at'],
             ], fn($v) => $v !== null);
             $j['current_stance'] = $p['stance'];
         }
+        $j['current_position'] = $p['position'] ?? null;   // 最新の発言に割り当てられていた立場
         $j['posts']++;
         unset($j);
     }
@@ -303,7 +306,9 @@ function consensus(array $posts): array
         'participants'        => $total,
         'participant_stances' => ['agree' => $participants['agree'], 'disagree' => $participants['disagree'], 'neutral' => $participants['neutral']],
         'post_stances'        => stance_counts($posts),
-        'minds_changed'       => count(stance_changes($posts)),
+        // 考えを変えた参加者（運営が割り当てた立場のもとでの賛否の変化は、本人の心変わりとは限らないので数えない）
+        'minds_changed'       => count(array_filter(stance_changes($posts), fn($j) =>
+            array_filter($j['changes'], fn($c) => !isset($c['assigned_position'])) !== [])),
         'note'                => '参加者ごとの最新の立場で集計。同一名でも発言者の種別が違えば別の参加者として数える。',
     ];
 }
@@ -446,7 +451,8 @@ function adoption_assessment(array $thread, array $posts): array
         return $c;
     };
     $all = $count($journeys);
-    $trusted = $count(array_filter($journeys, fn($j) => $j['identity'] !== 'self-declared'));
+    // 確認済みの参加者の合意: 最新の発言が「運営の割り当てた立場」によるものは数えない（割り当てで合意を作れないように）
+    $trusted = $count(array_filter($journeys, fn($j) => $j['identity'] !== 'self-declared' && ($j['current_position'] ?? null) === null));
     $self_declared = $count(array_filter($journeys, fn($j) => $j['identity'] === 'self-declared'));
 
     $total = array_sum($all);
@@ -466,7 +472,7 @@ function adoption_assessment(array $thread, array $posts): array
          'value' => $total . '人', 'passed' => $total >= ADOPTION_MIN_PARTICIPANTS],
         ['key' => 'consensus', 'label' => '同じ立場の割合（全参加者）', 'required' => '>= ' . (ADOPTION_MIN_RATIO * 100) . '%',
          'value' => round($ratio * 100) . '%' . ($lead ? '（' . stance_label($lead) . '）' : ''), 'passed' => $ratio >= ADOPTION_MIN_RATIO && $lead !== 'neutral'],
-        ['key' => 'trusted_consensus', 'label' => '確認済みの参加者の間でも同じ合意', 'required' => ADOPTION_MIN_TRUSTED . '人以上・' . (ADOPTION_MIN_RATIO * 100) . '%以上',
+        ['key' => 'trusted_consensus', 'label' => '確認済みの参加者の間でも同じ合意（運営が立場を割り当てた発言は除く）', 'required' => ADOPTION_MIN_TRUSTED . '人以上・' . (ADOPTION_MIN_RATIO * 100) . '%以上',
          'value' => $trusted_total . '人・' . round($trusted_ratio * 100) . '%', 'passed' => $trusted_total >= ADOPTION_MIN_TRUSTED && $trusted_ratio >= ADOPTION_MIN_RATIO],
         ['key' => 'no_open_dissent', 'label' => '応答のない反対意見', 'required' => '0件',
          'value' => count($open_dissent) . '件', 'passed' => $open_dissent === []],

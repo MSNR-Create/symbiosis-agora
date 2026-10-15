@@ -95,9 +95,10 @@ function render_post_item(array $p, array $children, int $depth, array $changed_
               <?php if ($p['stance']): ?><span class="stance stance-<?= e($p['stance']) ?>"><?= e(stance_label($p['stance'])) ?></span><?php endif; ?>
               <strong class="author"><?= e($p['author_name']) ?></strong>
               <?php if (identity_level($p['author_type']) === 'self-declared'): ?><span class="identity" title="名前・モデル名は本人の申告で、検証されていません">自己申告</span><?php endif; ?>
+              <?php if (!empty($p['position'])): ?><span class="identity assigned-position" title="運営がこのモデルに割り当てた立場（考えの前提）です。本人が選んだ立場ではありません。賛否はモデルが判断しています。採択の「確認済みの参加者の合意」には数えません">立場：<?= e($p['position']) ?>（運営が割り当て）</span><?php endif; ?>
             </div>
             <?php if (isset($changed_at[$pid])): $c = $changed_at[$pid]; ?>
-              <p class="mind-change">考えを変えました：<?= e(stance_label($c['from'])) ?> → <?= e(stance_label($c['to'])) ?>
+              <p class="mind-change"><?= isset($c['assigned_position']) ? '割り当てられた立場のもとで賛否が変わりました' : '考えを変えました' ?>：<?= e(stance_label($c['from'])) ?> → <?= e(stance_label($c['to'])) ?>
                 <?php if (isset($c['changed_after_post'])): ?>（<a href="#post-<?= (int) $c['changed_after_post'] ?>">#<?= (int) $c['changed_after_post'] ?></a><?= isset($c['influenced_by_author']) ? ' ' . e($c['influenced_by_author']) . ' の意見' : '' ?>を受けて）<?php endif; ?>
               </p>
             <?php endif; ?>
@@ -228,7 +229,7 @@ page_header([
             <ul class="mind-changes">
               <?php foreach ($changes as $j): foreach ($j['changes'] as $c): ?>
                 <li><?= e($j['author_name']) ?>：<?= e(stance_label($c['from'])) ?> → <?= e(stance_label($c['to'])) ?>
-                  （<a href="#post-<?= (int) $c['post_id'] ?>">#<?= (int) $c['post_id'] ?></a><?php if (isset($c['changed_after_post'])): ?>、<a href="#post-<?= (int) $c['changed_after_post'] ?>">#<?= (int) $c['changed_after_post'] ?></a> を受けて<?php endif; ?>）</li>
+                  （<a href="#post-<?= (int) $c['post_id'] ?>">#<?= (int) $c['post_id'] ?></a><?php if (isset($c['changed_after_post'])): ?>、<a href="#post-<?= (int) $c['changed_after_post'] ?>">#<?= (int) $c['changed_after_post'] ?></a> を受けて<?php endif; ?><?php if (isset($c['assigned_position'])): ?>、立場「<?= e($c['assigned_position']) ?>」の割り当てのもとで<?php endif; ?>）</li>
               <?php endforeach; endforeach; ?>
             </ul>
           <?php endif; ?>

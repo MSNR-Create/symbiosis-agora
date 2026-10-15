@@ -46,6 +46,7 @@ function savePrefs() {
       debateWeb: $('#debate-web').checked,
       debateFetch: $('#debate-fetch').value,
       blindFirst: $('#blind-first').checked,
+      assignPosition: $('#assign-position').checked,
       proposeModel: $('#propose-model').value,
       screenModel: $('#screen-model').value,
     }));
@@ -126,6 +127,7 @@ async function loadModels() {
   if (prefs.debateWeb !== undefined) $('#debate-web').checked = prefs.debateWeb;
   if (prefs.debateFetch) $('#debate-fetch').value = prefs.debateFetch;
   if (prefs.blindFirst !== undefined) $('#blind-first').checked = prefs.blindFirst;
+  if (prefs.assignPosition !== undefined) $('#assign-position').checked = prefs.assignPosition;
 }
 
 
@@ -181,7 +183,7 @@ $('#model-order').addEventListener('input', e => {
   savePrefs();
 });
 
-['#rounds', '#debate-web', '#debate-fetch', '#blind-first', '#propose-model', '#screen-model'].forEach(sel =>
+['#rounds', '#debate-web', '#debate-fetch', '#blind-first', '#assign-position', '#propose-model', '#screen-model'].forEach(sel =>
   $(sel).addEventListener('change', savePrefs));
 
 // ---- スレッド ----
@@ -223,6 +225,7 @@ function debatePayload(threadId) {
     models: selected.map(m => ({ name: m.name, author_name: m.author_name || m.name })),
     rounds: Number($('#rounds').value) || 1,
     blind_first_round: $('#blind-first').checked,
+    assign_position: $('#assign-position').checked,
     web: {
       enabled: $('#debate-web').checked,
       query: $('#debate-query').value.trim() || null,
