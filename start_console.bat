@@ -1,5 +1,6 @@
 @echo off
-rem Symbiosis Agora console launcher (opens http://127.0.0.1:8765)
+rem Symbiosis Agora console launcher (opens http://127.0.0.1:18765)
+rem Port in use? Run: start_console.bat --port 18766  (or set AGORA_CONSOLE_PORT)
 rem NOTE: keep this file ASCII-only with CRLF line endings, or cmd.exe may fail to parse it.
 cd /d "%~dp0"
 set "PY=.venv\Scripts\python.exe"

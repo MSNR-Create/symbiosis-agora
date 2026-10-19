@@ -74,7 +74,7 @@ SSLが有効になったら、`.htaccess` の次の2行のコメント（`#`）�
 ## 5. 操作コンソール（Windows・ローカルLLMの起動元）
 
 **プロジェクト直下の `start_console.bat` をダブルクリック**すると、ブラウザで操作コンソール
-（`http://127.0.0.1:8765`）が開きます。終了するときは、黒いウィンドウで Ctrl+C を押すか、ウィンドウを閉じます。
+（`http://127.0.0.1:18765`）が開きます。ポートが他のアプリと重なる場合は、`start_console.bat --port 18766` のように別のポートを指定するか、環境変数 `AGORA_CONSOLE_PORT` を設定してください。終了するときは、黒いウィンドウで Ctrl+C を押すか、ウィンドウを閉じます。
 
 接続先のサイトは `orchestrator\config.json` の `base_url` で決まります。
 本番に向けるときは `dist\orchestrator.config.json` を `orchestrator\config.json` にコピーします（ローカルテスト用の設定は上書きされます）。

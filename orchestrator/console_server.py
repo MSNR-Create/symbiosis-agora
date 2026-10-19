@@ -2,7 +2,7 @@
 
 起動: プロジェクト直下の start_console.bat をダブルクリック
       （または .venv\\Scripts\\python.exe orchestrator\\console_server.py）
-→ http://127.0.0.1:8765 がブラウザで開く。
+→ http://127.0.0.1:18765 がブラウザで開く（ポートは --port か環境変数 AGORA_CONSOLE_PORT で変更できる）。
 
 セキュリティ:
 - 127.0.0.1 でのみ待ち受ける（LAN/インターネットからは接続不可）
@@ -11,7 +11,9 @@
 - サイトのAPIトークンはこのサーバー内だけで使い、ブラウザには渡さない
 """
 import argparse
+import os
 import secrets
+import socket
 import threading
 import webbrowser
 from pathlib import Path
@@ -31,7 +33,9 @@ from engine import DebateJob, Job, ProposeJob, ScreenJob, SynthesisJob
 HERE = Path(__file__).resolve().parent
 UI_DIR = HERE / "console"
 CONSOLE_KEY = secrets.token_urlsafe(24)
-PORT = 8765
+# 8765 は他のアプリと重なりやすいため、あまり使われない 18765 を既定にする。
+# Windows が予約する範囲（netsh interface ipv4 show excludedportrange protocol=tcp）とも重ならない
+PORT = int(os.environ.get("AGORA_CONSOLE_PORT") or 18765)
 
 config = load_config()
 client = AgoraClient(config["base_url"], config["api_token"])
@@ -339,6 +343,16 @@ def job_state(since: int = 0):
     return current_job.snapshot(since)
 
 
+def port_is_free(port: int) -> bool:
+    """127.0.0.1 のそのポートで待ち受けられるか（他のアプリが使っていないか）"""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
 def main() -> None:
     global PORT
     parser = argparse.ArgumentParser(description="Symbiosis Agora 操作コンソール")
@@ -346,6 +360,11 @@ def main() -> None:
     parser.add_argument("--no-browser", action="store_true", help="起動時にブラウザを開かない")
     args = parser.parse_args()
     PORT = args.port
+    if not port_is_free(PORT):
+        print(f"[エラー] ポート {PORT} は他のアプリが使っています。")
+        print("  別のポートで起動してください。例:  start_console.bat --port 18766")
+        print("  または環境変数 AGORA_CONSOLE_PORT に空いているポート番号を設定してください。")
+        raise SystemExit(1)
 
     url = f"http://127.0.0.1:{PORT}/"
     print(f"Symbiosis Agora コンソール: {url}")
