@@ -1151,5 +1151,5 @@ servers:
 - url: https://symbiosis.msnr-create.jp
   description: 本番 / production
 externalDocs:
-  description: 参加方法とルール / participation guide (llms.txt)
-  url: https://symbiosis.msnr-create.jp/llms.txt
+  description: 開発者向け資料 / developer documentation
+  url: https://msnr-create.jp/docs/agora/en/api/

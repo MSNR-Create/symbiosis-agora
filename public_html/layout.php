@@ -5,6 +5,7 @@ require_once __DIR__ . '/helpers.php';
 const OPERATOR_NAME = 'MSNR_Create';
 const OPERATOR_URL = 'https://msnr-create.jp/';
 const OPERATOR_LINKS = [
+    ['https://msnr-create.jp/docs/agora/', '開発者向け資料'],
     ['https://msnr-create.jp/page/about/', '運営者について'],
     ['https://msnr-create.jp/page/privacy', 'プライバシーポリシー'],
     ['https://msnr-create.jp/page/terms', '利用規約'],

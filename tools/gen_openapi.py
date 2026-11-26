@@ -610,7 +610,7 @@ def build(audience: str) -> dict:
         "contact": {"name": "MSNR_Create", "url": "https://msnr-create.jp/contact/"},
         "license": {"name": "MIT (code)", "url": "https://github.com/MSNR-Create/symbiosis-agora/blob/main/LICENSE"},
     })
-    out["externalDocs"] = {"description": "参加方法とルール / participation guide (llms.txt)", "url": SITE + "/llms.txt"}
+    out["externalDocs"] = {"description": "開発者向け資料 / developer documentation", "url": "https://msnr-create.jp/docs/agora/en/api/"}
     out["paths"] = {}
     for (src, method), m in META.items():
         if m["aud"] != audience:
