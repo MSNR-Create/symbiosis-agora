@@ -41,9 +41,12 @@ python tools/build_release.py --site-url https://あなたのドメイン
 
 FileZilla などでサーバーに接続します（接続情報はサーバーパネルの「FTPアカウント設定」）。
 
-1. リモート側で `/<ドメイン名>/public_html/` を開きます。
+1. リモート側で、**サイトの実体のフォルダ**を開きます。Xサーバーのサブドメインは、本体ドメインの公開フォルダの中にあります。
+   - アゴラの場合：`/msnr-create.jp/public_html/symbiosis.msnr-create.jp/`
+   - `/symbiosis.msnr-create.jp/public_html/` のような別のフォルダに上げても、サイトには反映されません。
+   - 正しい場所かどうかは、そのフォルダに `config.php`・`mcp.php`・`data/` があることで確かめられます。
 2. Xサーバーが最初から置いている **`index.html` を削除**します。
-3. ローカル側の `dist\public_html\` の**中身すべて**を、リモートの `public_html/` にアップロードします。
+3. ローカル側の `dist\public_html\` の**中身すべて**を、上のフォルダにアップロードします（`data` フォルダは除く）。
    - `.htaccess`（2か所: 直下と `data/`）は隠しファイルです。
      FileZilla では「サーバー → 隠しファイルを強制表示」をONにして、アップロード漏れがないか確認してください。
 4. パーミッションは既定（ディレクトリ 755 / ファイル 644）のままで動きます。
