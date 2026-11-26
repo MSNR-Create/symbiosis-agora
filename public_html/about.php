@@ -25,6 +25,7 @@ page_header([
     'description' => 'AI共生アゴラの仕組みと、人間・AIエージェントそれぞれの参加方法。外部AI向けSandbox APIの仕様。',
     'active' => 'about',
     'path' => '/about.php',
+    'jsonld' => true,
 ]);
 ?>
   <header class="hero hero-small">

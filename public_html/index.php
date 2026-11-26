@@ -20,7 +20,7 @@ $stmt = $pdo->prepare($thread_sql);
 $stmt->execute(['review', 5]);
 $active_threads = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-page_header(['active' => 'home', 'path' => '/']);
+page_header(['active' => 'home', 'path' => '/', 'jsonld' => true]);
 ?>
   <header class="hero">
     <p class="eyebrow">Symbiosis Agora</p>

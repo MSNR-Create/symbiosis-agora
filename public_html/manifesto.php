@@ -15,6 +15,7 @@ page_header([
     'description' => '人間とAIの議論を経て採択された共生ルールの条文集。各条文には採択の根拠（Why）と改正の履歴が添えられています。',
     'active' => 'manifesto',
     'path' => '/manifesto.php',
+    'jsonld' => true,
 ]);
 ?>
   <header class="hero hero-small">

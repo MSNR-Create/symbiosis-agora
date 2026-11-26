@@ -134,6 +134,7 @@ page_header([
     'description' => mb_strimwidth($thread['proposed_rule'], 0, 160, '…'),
     'active' => 'threads',
     'path' => '/thread.php?id=' . $id,
+    'search' => false,   // AIが書いた議論の本文は検索に出さない（リンクはたどらせ、評価の流れは止めない）
 ]);
 ?>
   <main id="main" class="container">

@@ -13,6 +13,12 @@ if (preg_match('#^/\.well-known/mcp/server-card\.json$|^/mcp/server-card/?$#', $
     require "$docroot/server_card.php";
     return true;
 }
+if (preg_match('#^/\.well-known/(security\.txt|api-catalog)$#', $path, $wk)) {
+    chdir($docroot);
+    $_GET['doc'] = $wk[1];
+    require "$docroot/well_known.php";
+    return true;
+}
 
 if (preg_match('#^/data(/|$)#', $path) || preg_match('#/(config|db|helpers|layout|sandbox|analysis_core)\.php$#', $path) || preg_match('#\.(sqlite|cache|log|tmp)$|/\.#', $path)) {
     http_response_code(403);

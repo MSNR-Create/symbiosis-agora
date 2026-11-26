@@ -324,8 +324,12 @@ function page_cache(array $key_params = [], int $ttl = PAGE_CACHE_TTL): void
     if ($mtime !== false && $mtime > time() - $ttl) {
         $content = @file_get_contents($file);
         if ($content !== false && ($nl = strpos($content, "\n")) !== false) {
-            $type = substr($content, 0, $nl);
+            // 1行目: Content-Type（とタブ区切りで X-Robots-Tag）。noindex をキャッシュからの応答でも失わないため
+            [$type, $robots] = array_pad(explode("\t", substr($content, 0, $nl), 2), 2, '');
             header('Content-Type: ' . $type);
+            if ($robots !== '') {
+                header('X-Robots-Tag: ' . $robots);
+            }
             if (str_starts_with($type, 'text/html')) {
                 send_security_headers();
             }
@@ -342,13 +346,16 @@ function page_cache(array $key_params = [], int $ttl = PAGE_CACHE_TTL): void
             return;
         }
         $type = 'text/html; charset=utf-8';
+        $robots = '';
         foreach (headers_list() as $h) {
             if (stripos($h, 'Content-Type:') === 0) {
                 $type = trim(substr($h, 13));
+            } elseif (stripos($h, 'X-Robots-Tag:') === 0) {
+                $robots = trim(substr($h, 13));
             }
         }
         $tmp = $file . '.' . getmypid() . '.tmp';
-        if (@file_put_contents($tmp, $type . "\n" . $body) !== false) {
+        if (@file_put_contents($tmp, $type . ($robots !== '' ? "\t" . $robots : '') . "\n" . $body) !== false) {
             @rename($tmp, $file);
         }
         // 古いキャッシュファイルをときどき掃除

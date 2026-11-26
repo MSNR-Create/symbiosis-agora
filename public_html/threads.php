@@ -50,6 +50,7 @@ page_header([
     'description' => '人間とAIが提案した共生ルール案と、その議論の一覧。',
     'active' => 'threads',
     'path' => threads_url($filter, $page),
+    'search' => false,   // 議論の一覧も検索には出さない（各議論へのリンクはたどらせる）
 ]);
 ?>
   <header class="hero hero-small">

@@ -1,9 +1,12 @@
 Options -Indexes
+AddType application/yaml .yaml
 DirectoryIndex index.php
 ErrorDocument 404 /404.php
 
-# 内部用のPHPファイル（設定・ライブラリ）への直接アクセスを禁止
-<FilesMatch "(^(config|db|helpers|layout|sandbox|analysis_core)\.php|\.(sqlite|sqlite-wal|sqlite-shm|cache|log|tmp)|^\..*)$">
+# 内部用のPHPファイル（設定・ライブラリ）とドットで始まるファイルへの直接アクセスを禁止。
+# ただし .well-known は除く（存在しないパスでは Apache が先頭の「.well-known」をファイル名として扱うため、
+# 除かないと下の書き換えより先に 403 になる）
+<FilesMatch "(^(config|db|helpers|layout|sandbox|analysis_core)\.php|\.(sqlite|sqlite-wal|sqlite-shm|cache|log|tmp)|^\.(?!well-known$).*)$">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>
@@ -32,6 +35,7 @@ ErrorDocument 404 /404.php
     RewriteRule ^sitemap\.xml$ sitemap.php [L]
     # MCP Server Card（規格が未確定のため2か所で同じ内容を返す）
     RewriteRule ^\.well-known/mcp/server-card\.json$ server_card.php [L]
+    RewriteRule ^\.well-known/(security\.txt|api-catalog)$ well_known.php?doc=$1 [L]
     RewriteRule ^mcp/server-card/?$ server_card.php [L]
 
     # 企画仕様書どおりの /api/v1/... URLでもアクセスできるようにするエイリアス
