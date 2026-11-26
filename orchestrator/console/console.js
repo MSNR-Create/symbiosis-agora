@@ -409,6 +409,7 @@ async function loadAutomation() {
 
 async function loadAdoption() {
   loadAutomation();
+  loadSettings();
   const list = $('#adopt-list');
   let data;
   try {
@@ -683,6 +684,40 @@ $('#adopt-list').addEventListener('click', async e => {
     alert(err.message);
   }
   loadAdoption();
+});
+
+// ---- 通知先メールアドレス（サーバーの本番DBに保存。公開のAPI・ページには出ない） ----
+
+async function loadSettings() {
+  try {
+    const s = await api('/api/settings');
+    $('#owner-email').value = s.owner_email || '';
+    $('#owner-email-status').textContent = s.owner_email
+      ? `通知中（${s.owner_email_source === 'config' ? 'config.php の値' : '操作画面で設定'}）`
+      : '未設定（通知しません）';
+  } catch (e) {
+    $('#owner-email-status').textContent = `設定を取得できません: ${e.message}`;
+  }
+}
+
+$('#form-owner-email').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    await api('/api/settings/owner_email', { method: 'POST', body: { owner_email: $('#owner-email').value.trim() } });
+    addLocalLog('通知先メールアドレスを保存しました');
+  } catch (err) {
+    alert(err.message);
+  }
+  loadSettings();
+});
+
+$('#btn-test-mail').addEventListener('click', async () => {
+  try {
+    const r = await api('/api/settings/test_mail', { method: 'POST' });
+    $('#owner-email-status').textContent = r.sent ? 'テストメールを送りました。届いているか確かめてください（迷惑メールフォルダも）' : '送れませんでした';
+  } catch (err) {
+    alert(err.message);
+  }
 });
 
 $('#btn-run-automation').addEventListener('click', async () => {

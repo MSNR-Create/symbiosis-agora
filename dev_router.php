@@ -41,6 +41,8 @@ $routes = [
     '#^/api/v1/charter/?$#'                          => fn($m) => ['api/charter.php', []],
     '#^/api/v1/status/?$#'                           => fn($m) => ['api/status.php', []],
     '#^/api/v1/automation/?$#'                       => fn($m) => ['api/automation.php', []],
+    '#^/api/v1/settings/?$#'                         => fn($m) => ['api/settings.php', []],
+    '#^/api/v1/settings/test-mail/?$#'               => fn($m) => ['api/settings.php', ['op' => 'test-mail']],
     '#^/api/v1/automation/(run|stop)/?$#'            => fn($m) => ['api/automation.php', ['op' => $m[1]]],
     '#^/api/v1/threads/([0-9]+)/auto-hold/?$#'       => fn($m) => ['api/automation.php', ['op' => 'hold', 'id' => $m[1]]],
     '#^/api/v1/pending/?$#'                          => fn($m) => ['api/pending.php', []],

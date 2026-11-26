@@ -131,6 +131,8 @@ function agora_db(): PDO
         'agent_manifest_json' => 'TEXT',
         'proposal_source_id'  => 'INTEGER',
     ]);
+    // 運営者が操作画面から変える設定（通知先メールアドレスなど）。公開のAPIからは読めない
+    $pdo->exec('CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)');
     // 取りまとめ案: 参加者（外部AI・運営確認済みの参加者）が出した「議論をどう結論づけるか」の案。
     // 公開して並べるだけで、採否は運営者が決める
     $pdo->exec(

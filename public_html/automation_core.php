@@ -199,11 +199,49 @@ function stop_link(string $kind, int $id): string
     return site_url('/api/v1/automation/stop') . '?' . http_build_query(['kind' => $kind, 'id' => $id, 'exp' => $exp, 'sig' => stop_signature($kind, $id, $exp)]);
 }
 
-/** 運営者にまとめて知らせる（owner_email が設定されているときだけ） */
+/**
+ * 通知先のメールアドレス。操作画面で設定した値（settings 表）を優先し、なければ config.php の owner_email。
+ * どちらもなければ null（通知しない）。公開のAPI・ページには一切出さない
+ */
+function owner_email(): ?string
+{
+    $stmt = agora_db()->prepare("SELECT value FROM settings WHERE name = 'owner_email'");
+    $stmt->execute();
+    $v = $stmt->fetchColumn();
+    $to = trim((string) ($v !== false ? $v : (agora_config()['owner_email'] ?? '')));
+    return valid_owner_email($to) ? $to : null;
+}
+
+/** メールアドレスとして正しく、ヘッダーを壊す文字（改行など）を含まないか */
+function valid_owner_email(string $to): bool
+{
+    return $to !== '' && strlen($to) <= 254 && !preg_match('/[\r\n,;]/', $to) && filter_var($to, FILTER_VALIDATE_EMAIL) !== false;
+}
+
+/** 通知先を設定する（運営者の操作）。'' で通知を止める */
+function set_owner_email(string $to): void
+{
+    agora_db()->prepare("INSERT INTO settings (name, value, updated_at) VALUES ('owner_email', ?, ?)
+                         ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+        ->execute([$to, now_iso()]);
+}
+
+/** 運営者にメールを送る。送れたら true（サーバーの mail() が受け付けたかどうかまで） */
+function send_owner_mail(string $subject, string $body): bool
+{
+    $to = owner_email();
+    if ($to === null) {
+        return false;
+    }
+    $encoded = '=?UTF-8?B?' . base64_encode($subject) . '?=';
+    $host = parse_url(site_url('/'), PHP_URL_HOST) ?: 'localhost';
+    return @mail($to, $encoded, $body, "From: AI Symbiosis Agora <no-reply@{$host}>\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit");
+}
+
+/** 運営者にまとめて知らせる（通知先が設定されているときだけ） */
 function notify_owner(array $events): void
 {
-    $to = trim((string) (agora_config()['owner_email'] ?? ''));
-    if ($to === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) {
+    if (owner_email() === null) {
         return;
     }
     $lines = [];
@@ -227,9 +265,7 @@ function notify_owner(array $events): void
     }
     $body = "AI共生アゴラの自動処理の報告です。\n\n" . implode("\n\n", $lines)
           . "\n\n採択の予告・議題の提案は、上の「止める」リンクか操作画面で止められます。止めた議題は、あなたが結論を出すまで自動では成立しません。\n";
-    $subject = '=?UTF-8?B?' . base64_encode('[AI共生アゴラ] 自動処理の報告（' . count($events) . '件）') . '?=';
-    $host = parse_url(site_url('/'), PHP_URL_HOST) ?: 'localhost';
-    @mail($to, $subject, $body, "From: AI Symbiosis Agora <no-reply@{$host}>\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit");
+    send_owner_mail('[AI共生アゴラ] 自動処理の報告（' . count($events) . '件）', $body);
 }
 
 /** 運営者から見た自動化の状態（操作画面・API用） */

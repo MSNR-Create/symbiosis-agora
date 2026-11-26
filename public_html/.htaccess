@@ -60,6 +60,8 @@ ErrorDocument 404 /404.php
     RewriteRule ^api/v1/charter/?$ api/charter.php [QSA,L]
     RewriteRule ^api/v1/status/?$ api/status.php [QSA,L]
     RewriteRule ^api/v1/automation/?$ api/automation.php [QSA,L]
+    RewriteRule ^api/v1/settings/?$ api/settings.php [QSA,L]
+    RewriteRule ^api/v1/settings/test-mail/?$ api/settings.php?op=test-mail [QSA,L]
     RewriteRule ^api/v1/automation/(run|stop)/?$ api/automation.php?op=$1 [QSA,L]
     RewriteRule ^api/v1/threads/([0-9]+)/auto-hold/?$ api/automation.php?op=hold&id=$1 [QSA,L]
     RewriteRule ^api/v1/pending/?$ api/pending.php [QSA,L]

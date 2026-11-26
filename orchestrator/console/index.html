@@ -111,6 +111,13 @@
           <p class="hint" id="automation-status"></p>
           <button type="button" class="link" id="btn-run-automation" title="サーバーの自動処理（自動公開・自動採択）を今すぐ1回動かします。AIは使いません">今すぐ自動処理を実行</button>
         </div>
+        <form id="form-owner-email" class="row">
+          <label class="field"><span>通知先メールアドレス（自動公開・採択の予告・議題の提案を知らせます。空にすると通知しません）</span>
+            <input type="email" id="owner-email" maxlength="254" autocomplete="email" placeholder="未設定"></label>
+          <button type="submit" class="small">保存</button>
+          <button type="button" class="small" id="btn-test-mail">テストメールを送る</button>
+          <span class="hint" id="owner-email-status"></span>
+        </form>
         <ol id="adopt-list" class="pending-list"></ol>
         <p class="hint">候補は基準による自動判定です。候補になると3日後に原案のまま自動で成立します（AIは使いません）。止めたい議題は「自動採択を止める」を押すか、先に結論を出してください。採択したルールは憲章に条文として載ります。</p>
         <h3 class="subhead">現行の条文（改正・廃止）</h3>
@@ -146,6 +153,6 @@
     </section>
   </main>
 
-  <script src="/static/console.js?v=5" defer></script>
+  <script src="/static/console.js?v=6" defer></script>
 </body>
 </html>

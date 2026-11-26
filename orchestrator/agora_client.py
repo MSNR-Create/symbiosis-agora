@@ -140,6 +140,17 @@ class AgoraClient:
         """取りまとめ案を承認（議論のページに掲載）・却下する"""
         return self._post("/api/synthesis_review.php", id=submission_id, action=action)
 
+    def get_settings(self) -> dict:
+        """運営者の設定（通知先メールアドレスなど）"""
+        return self._get("/api/settings.php", auth=True)
+
+    def set_owner_email(self, email: str) -> dict:
+        """通知先メールアドレスを設定する（"" で通知を止める）"""
+        return self._post("/api/settings.php", {"owner_email": email})
+
+    def send_test_mail(self) -> dict:
+        return self._post("/api/settings.php", op="test-mail")
+
     def list_pending_proposals(self) -> list:
         """外部AIの新しい議題の提案のうち審査待ち（止めたものを含む）"""
         return self._get("/api/proposal_review.php", auth=True)

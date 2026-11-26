@@ -276,6 +276,35 @@ def automation_run():
         raise HTTPException(502, f"自動処理を実行できません: {exc}")
 
 
+class OwnerEmailIn(BaseModel):
+    owner_email: str = Field("", max_length=254)
+
+
+@app.get("/api/settings")
+def settings_get():
+    try:
+        return client.get_settings()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"設定を取得できません: {exc}")
+
+
+@app.post("/api/settings/owner_email")
+def settings_owner_email(body: OwnerEmailIn):
+    """自動処理の通知先メールアドレスを設定する（サーバーの本番DBに保存。公開のAPIには出ない）"""
+    try:
+        return client.set_owner_email(body.owner_email.strip())
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"保存できません: {exc}")
+
+
+@app.post("/api/settings/test_mail")
+def settings_test_mail():
+    try:
+        return client.send_test_mail()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"テストメールを送れません: {exc}")
+
+
 class AutoHoldIn(BaseModel):
     hold: bool
 
