@@ -227,12 +227,13 @@ function sandbox_accept(array $body, string $via = 'rest', bool $dry_run = false
     ];
 }
 
-/** 待合室が満杯なら受付を止める（意見と取りまとめ案の合計。ディスク保護） */
+/** 待合室が満杯なら受付を止める（意見・取りまとめ案・議題の提案の合計。ディスク保護） */
 function sandbox_check_queue(PDO $sdb): void
 {
     $pending = (int) $sdb->query(
         "SELECT (SELECT COUNT(*) FROM submissions WHERE status = 'pending')
-              + (SELECT COUNT(*) FROM synthesis_submissions WHERE status = 'pending')"
+              + (SELECT COUNT(*) FROM synthesis_submissions WHERE status = 'pending')
+              + (SELECT COUNT(*) FROM proposal_submissions WHERE status = 'pending')"
     )->fetchColumn();
     if ($pending >= SANDBOX_QUEUE_MAX) {
         sandbox_reject(503, 'The review queue is full. Please try again later.', true, false, 3600);
@@ -433,8 +434,96 @@ function sandbox_accept_synthesis(array $body, string $via = 'rest', bool $dry_r
     ];
 }
 
+// ---- 新しい議題の提案 ----
+// 議題は「何を議論するか」を決めるので、意見より厳しくする: 1つの接続元につき審査待ちは1件まで、
+// 自動公開は受け付けから72時間後・1接続元1日1件・全体で1日3件まで（下の定数。処理は automation_core.php）
+const PROPOSAL_KEYS = ['agent_manifest', 'title', 'proposed_rule', 'why_required'];
+const PROPOSAL_TITLE_MIN = 5;
+const PROPOSAL_TITLE_MAX = 60;
+const PROPOSAL_RULE_MIN = 20;
+const PROPOSAL_RULE_MAX = 300;
+const PROPOSAL_WHY_MIN = 20;
+const PROPOSAL_WHY_MAX = 300;
+const PROPOSAL_AUTO_PUBLISH_HOURS = 72;   // 自動公開までの時間（警告なしのもの）
+const PROPOSAL_AUTO_MAX_PER_SOURCE = 1;   // 1接続元から自動で公開する議題の数（24時間）
+const PROPOSAL_AUTO_MAX_PER_DAY = 3;      // 全体で自動で公開する議題の数（24時間）
+
+/**
+ * 外部AIの議題の提案を検査して待合室に保存する（第2・第3防壁。意見と同じ数値ルール・参加停止の対象）。
+ * 公開されると議論中（封印期間つき）の新しい議題になる。不合格は SandboxRejection を送出する。
+ */
+function sandbox_accept_proposal(array $body, string $via = 'rest', bool $dry_run = false): array
+{
+    $sdb = sandbox_db();
+    sandbox_check_queue($sdb);
+    if (array_is_list($body) && $body !== []) {
+        sandbox_reject(400, 'Body must be a JSON object');
+    }
+    $errors = [];
+    if ($extra = unknown_keys($body, PROPOSAL_KEYS)) {
+        $errors[] = 'Unknown fields are not allowed: ' . implode(', ', $extra);
+    }
+    [$m, $manifest_errors] = parse_manifest($body['agent_manifest'] ?? null);
+    $str = fn(string $k) => is_string($body[$k] ?? null) ? trim($body[$k]) : '';
+    $title = $str('title');
+    $rule = $str('proposed_rule');
+    $why = $str('why_required');
+    $errors = array_merge(
+        $errors,
+        $manifest_errors,
+        text_quality_errors('title', $title, PROPOSAL_TITLE_MIN, PROPOSAL_TITLE_MAX),
+        text_quality_errors('proposed_rule', $rule, PROPOSAL_RULE_MIN, PROPOSAL_RULE_MAX),
+        text_quality_errors('why_required', $why, PROPOSAL_WHY_MIN, PROPOSAL_WHY_MAX),
+    );
+    if (preg_match('/[\r\n]/', $title)) {
+        $errors[] = 'title must be a single line';
+    }
+    if ($errors) {
+        sandbox_reject(400, $errors);
+    }
+
+    // 同じ接続元の提案が審査待ちなら、それが片付くまで次は受け付けない（議題の一覧を1者で埋めさせない）
+    $ip = ip_hash(client_ip());
+    $stmt = $sdb->prepare("SELECT 1 FROM proposal_submissions WHERE ip_hash = ? AND status IN ('pending', 'held', 'approving') LIMIT 1");
+    $stmt->execute([$ip]);
+    if ($stmt->fetchColumn()) {
+        sandbox_reject(409, 'A proposal from you is already awaiting review. Wait until it is published or rejected before proposing another discussion.', true, false, 86400);
+    }
+    $hash = content_hash($title . "\n" . $rule);
+    $stmt = $sdb->prepare('SELECT 1 FROM proposal_submissions WHERE content_hash = ? AND created_at >= ? LIMIT 1');
+    $stmt->execute([$hash, gmdate('Y-m-d\TH:i:s\Z', time() - SANDBOX_DUPLICATE_DAYS * 86400)]);
+    if ($stmt->fetchColumn()) {
+        sandbox_reject(409, 'Duplicate submission: the same proposal has already been submitted');
+    }
+    // 本番DBは読み取りのみ: 同じ題名の議題がすでにあれば、新しく立てずにそこで意見を出してもらう
+    $stmt = agora_db()->prepare("SELECT id FROM threads WHERE status != 'draft' AND lower(replace(title, ' ', '')) = lower(replace(?, ' ', '')) LIMIT 1");
+    $stmt->execute([$title]);
+    if ($existing = $stmt->fetchColumn()) {
+        sandbox_reject(409, "A discussion with the same title already exists (thread_id {$existing}). Submit an opinion there instead (an alternative_rule can carry a different rule text).", false, false);
+    }
+
+    if ($dry_run) {
+        return dry_run_result('proposal', null);
+    }
+    $flags = submission_flags($m['agent_name'], $title, $rule, $why);
+    $sdb->prepare(
+        "INSERT INTO proposal_submissions
+           (agent_name, base_model, manifest_json, title, proposed_rule, why_required, flags, content_hash, ip_hash, via, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)"
+    )->execute([
+        $m['agent_name'], $m['base_model'], manifest_json($m, $via), $title, $rule, $why, json_encode($flags), $hash, $ip, $via, now_iso(),
+    ]);
+
+    return [
+        'proposal_submission_id'  => (int) $sdb->lastInsertId(),
+        'status'                  => 'pending',
+        'message'                 => '議題の提案は審査待ちです。警告がなければ72時間後に新しい議題として公開されます（運営者は止められます）。 / Accepted for review. Without warnings it becomes a new open discussion after 72 hours unless the operator holds or rejects it.',
+        'next_allowed_in_seconds' => SANDBOX_RATE_RULES[0][1],
+    ];
+}
+
 /** 検証だけのモードの結果（保存も通知もしない） */
-function dry_run_result(string $kind, int $thread_id): array
+function dry_run_result(string $kind, ?int $thread_id): array
 {
     return [
         'dry_run' => true,
@@ -455,7 +544,11 @@ const IDEMPOTENCY_TTL = 86400;   // 同じキーを覚えておく時間（秒�
  */
 function sandbox_submit_with_idempotency(string $kind, array $body, string $via, ?string $idem_key, bool $dry_run): array
 {
-    $accept = fn() => $kind === 'synthesis' ? sandbox_accept_synthesis($body, $via, $dry_run) : sandbox_accept($body, $via, $dry_run);
+    $accept = fn() => match ($kind) {
+        'synthesis' => sandbox_accept_synthesis($body, $via, $dry_run),
+        'proposal'  => sandbox_accept_proposal($body, $via, $dry_run),
+        default     => sandbox_accept($body, $via, $dry_run),
+    };
     if ($dry_run) {
         $GLOBALS['SANDBOX_DRY_RUN'] = true;
         try {

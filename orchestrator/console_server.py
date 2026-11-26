@@ -229,6 +229,25 @@ def pending_synthesis_decide(submission_id: int, action: str):
         raise HTTPException(502, f"{action} に失敗しました: {exc}")
 
 
+@app.get("/api/pending_proposals")
+def pending_proposals():
+    try:
+        return client.list_pending_proposals()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"審査待ちの議題の提案を取得できません: {exc}")
+
+
+@app.post("/api/pending_proposals/{submission_id}/{action}")
+def pending_proposal_decide(submission_id: int, action: str):
+    """外部AIの議題の提案を人の手で公開・却下する（AIは使わない）"""
+    if action not in ("approve", "reject", "hold", "release"):
+        raise HTTPException(400, "action must be approve / reject / hold / release")
+    try:
+        return client.review_proposal(submission_id, action)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"{action} に失敗しました: {exc}")
+
+
 @app.post("/api/pending/{submission_id}/{action}")
 def pending_decide(submission_id: int, action: str):
     """審査待ちを人の手で承認・却下する（AIは使わない）"""

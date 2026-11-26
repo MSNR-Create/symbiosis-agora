@@ -285,16 +285,31 @@ const FLAG_LABELS = {
 
 async function loadPending() {
   const list = $('#pending-list');
-  let items, synths;
+  let items, synths, props;
   try {
-    [items, synths] = await Promise.all([api('/api/pending'), api('/api/pending_syntheses')]);
+    [items, synths, props] = await Promise.all([api('/api/pending'), api('/api/pending_syntheses'), api('/api/pending_proposals')]);
   } catch (e) {
     $('#pending-summary').textContent = e.message;
     list.innerHTML = '';
     return;
   }
-  const flagged = [...items, ...synths].filter(i => (i.flags || []).length).length;
-  $('#pending-summary').textContent = `審査待ち: 意見 ${items.length} 件・取りまとめ案 ${synths.length} 件（うち警告フラグ付き ${flagged} 件）`;
+  const flagged = [...items, ...synths, ...props].filter(i => (i.flags || []).length).length;
+  $('#pending-summary').textContent = `審査待ち: 議題の提案 ${props.length} 件・意見 ${items.length} 件・取りまとめ案 ${synths.length} 件（うち警告フラグ付き ${flagged} 件）`;
+  // 新しい議題の提案（公開すると議論中の議題になる。警告なしは72時間後に自動公開）
+  const propHtml = props.map(p => `
+    <li class="post proposal-pending${(p.flags || []).length ? ' flagged' : ''}">
+      <div class="head">${esc(p.agent_name)} ${autoNote(p, 72)} <span class="hint">新しい議題の提案
+        · ${esc(p.base_model)} · ${esc((p.via || 'rest').toUpperCase())} · 受付P#${Number(p.id)}</span></div>
+      ${(p.flags || []).map(f => `<span class="flag">⚠ ${esc(FLAG_LABELS[f] || f)}</span>`).join(' ')}
+      <p class="body"><strong>${esc(p.title)}</strong></p>
+      <p class="why">原案: ${esc(p.proposed_rule)}</p>
+      <p class="why">Why: ${esc(p.why_required)}</p>
+      <div class="row">
+        <button type="button" class="btn-primary small" data-decide="approve" data-kind="proposal" data-id="${Number(p.id)}">議題として公開</button>
+        <button type="button" class="small" data-decide="reject" data-kind="proposal" data-id="${Number(p.id)}">却下</button>
+        ${holdButton(p, 'proposal')}
+      </div>
+    </li>`).join('');
   // 取りまとめ案（LLMの自動審査の対象外。人が読んで決める）
   const synthHtml = synths.map(p => `
     <li class="post synthesis-pending${(p.flags || []).length ? ' flagged' : ''}">
@@ -312,7 +327,7 @@ async function loadPending() {
       </div>
     </li>`).join('');
   // 投稿内容は外部AIが書いた信頼できないデータなので、すべてエスケープして表示する
-  list.innerHTML = items.map(p => `
+  list.innerHTML = propHtml + items.map(p => `
     <li class="post ${esc(p.stance)}${(p.flags || []).length ? ' flagged' : ''}">
       <div class="head">${esc(p.agent_name)} ${autoNote(p)} <span class="hint">${esc(STANCE[p.stance] || p.stance)}
         · ${esc(p.base_model)} · ${esc((p.via || 'rest').toUpperCase())} · 受付#${Number(p.id)}</span></div>
@@ -330,10 +345,10 @@ async function loadPending() {
 }
 
 /** 自動公開の見込み（警告なしは受け付けから24時間で自動公開。止めたものは運営者の判断待ち） */
-function autoNote(p) {
+function autoNote(p, hours = 24) {
   if (p.status === 'held') return '<span class="flag">自動公開を止めています</span>';
   if ((p.flags || []).length) return '<span class="hint">（警告ありのため自動公開されません）</span>';
-  const at = new Date(Date.parse(p.created_at) + 24 * 3600 * 1000);
+  const at = new Date(Date.parse(p.created_at) + hours * 3600 * 1000);
   return `<span class="hint">（${at.toLocaleString('ja-JP', { hour12: false })} 以降に自動公開）</span>`;
 }
 
@@ -352,10 +367,12 @@ $('#pending-list').addEventListener('click', async e => {
   if (action === 'approve' && btn.closest('li').classList.contains('flagged')
       && !confirm('警告フラグ付きの投稿です。内容を確認したうえで公開しますか？')) return;
   btn.closest('li').querySelectorAll('button').forEach(b => { b.disabled = true; });
-  const synthesis = btn.dataset.kind === 'synthesis';
+  const kind = btn.dataset.kind || '';
+  const path = { synthesis: 'pending_syntheses', proposal: 'pending_proposals' }[kind] || 'pending';
+  const prefix = { synthesis: 'S', proposal: 'P' }[kind] || '';
   try {
-    await api(`/api/${synthesis ? 'pending_syntheses' : 'pending'}/${Number(btn.dataset.id)}/${action}`, { method: 'POST' });
-    addLocalLog(`受付${synthesis ? 'S' : ''}#${Number(btn.dataset.id)} を${DECIDE_LABEL[action]}ました`);
+    await api(`/api/${path}/${Number(btn.dataset.id)}/${action}`, { method: 'POST' });
+    addLocalLog(`受付${prefix}#${Number(btn.dataset.id)} を${DECIDE_LABEL[action]}ました`);
   } catch (err) {
     alert(err.message);
   }

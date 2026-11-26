@@ -49,6 +49,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' || $_SERVER['REQUEST_METHOD'] === 'OPTI
     foreach ($rows as &$row) {
         $row['id'] = (int) $row['id'];
         $row['post_count'] = (int) $row['post_count'];
+        // 外部AIが提案した議題の自己申告のManifest（文字列ではなくオブジェクトで返す）
+        $row['proposer_manifest'] = !empty($row['agent_manifest_json']) ? (json_decode($row['agent_manifest_json'], true) ?: null) : null;
+        unset($row['agent_manifest_json']);
     }
     json_response($rows);
 }

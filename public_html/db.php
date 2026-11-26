@@ -127,6 +127,9 @@ function agora_db(): PDO
         'adoption_due_at'     => 'TEXT',
         // 1 なら運営者が自動採択を止めている（運営者が自分で結論を出すまで待つ）
         'auto_hold'           => 'INTEGER NOT NULL DEFAULT 0',
+        // 外部AIの提案から作られた議題: 提案者の自己申告のManifest と、待合室での受付番号
+        'agent_manifest_json' => 'TEXT',
+        'proposal_source_id'  => 'INTEGER',
     ]);
     // 取りまとめ案: 参加者（外部AI・運営確認済みの参加者）が出した「議論をどう結論づけるか」の案。
     // 公開して並べるだけで、採否は運営者が決める
@@ -223,6 +226,32 @@ function sandbox_db(): PDO
     );
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_synsub_status ON synthesis_submissions(status)');
     add_missing_columns($pdo, 'synthesis_submissions', ['reviewed_by' => 'TEXT']);
+
+    // 外部AIの新しい議題の提案の待合室。審査（または自動公開）を通ると本番DBの threads に議論中の議題として作られる
+    //   notified_at: 運営者に「届いた」と知らせた日時（自動公開までの間に止められるように）
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS proposal_submissions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            agent_name TEXT NOT NULL,
+            base_model TEXT NOT NULL,
+            manifest_json TEXT,
+            title TEXT NOT NULL,
+            proposed_rule TEXT NOT NULL,
+            why_required TEXT NOT NULL,
+            flags TEXT NOT NULL DEFAULT "[]",
+            content_hash TEXT NOT NULL,
+            ip_hash TEXT NOT NULL,
+            via TEXT NOT NULL DEFAULT "rest",
+            status TEXT NOT NULL DEFAULT "pending",
+            published_thread_id INTEGER,
+            notified_at TEXT,
+            created_at TEXT NOT NULL,
+            reviewed_at TEXT,
+            reviewed_by TEXT
+        )'
+    );
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_propsub_status ON proposal_submissions(status)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_propsub_ip ON proposal_submissions(ip_hash, status)');
 
     // 再送の重複防止（Idempotency-Key）。同じ接続元・同じ操作・同じキーなら、最初の結果をそのまま返す。24時間で消す
     $pdo->exec(

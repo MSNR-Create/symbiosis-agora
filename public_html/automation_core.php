@@ -5,6 +5,8 @@
  * 1. 自動公開: 外部AIの意見・取りまとめ案のうち、機械的な検査を通り警告フラグのないものを、
  *    受け付けから AUTO_PUBLISH_HOURS 時間たったら公開する。運営者はその間に止められる（held）。
  *    1つの接続元から自動で公開するのは24時間に AUTO_PUBLISH_MAX_PER_SOURCE 件まで（それを超えた分は運営者の判断を待つ）。
+ *    議題の提案は「何を議論するか」を決めるので厳しくする: 受け付けから PROPOSAL_AUTO_PUBLISH_HOURS 時間後、
+ *    1接続元1日 PROPOSAL_AUTO_MAX_PER_SOURCE 件・全体で1日 PROPOSAL_AUTO_MAX_PER_DAY 件まで。届いた時点で運営者に知らせる。
  * 2. 自動採択: 採択（否決）候補になった議題に成立予定日を付けて予告し、AUTO_ADOPT_NOTICE_DAYS 日のあいだ
  *    運営者が止めず、基準も満たし続けていれば、原案のまま成立させる（否決候補なら否決）。
  *    参加者の取りまとめ案が出ている議題は、修正の判断が要るので自動では成立させず、運営者に任せる。
@@ -41,7 +43,8 @@ function run_automation(): array
     $events = [];
     try {
         if (automation_enabled()) {
-            $events = array_merge(auto_publish('submissions'), auto_publish('synthesis_submissions'), auto_adopt());
+            $events = array_merge(proposal_arrivals(), auto_publish('submissions'), auto_publish('synthesis_submissions'),
+                                  auto_publish('proposal_submissions'), auto_adopt());
         }
     } finally {
         flock($lock, LOCK_UN);
@@ -58,13 +61,35 @@ function run_automation(): array
     return ['events' => $events];
 }
 
+/** 新しく届いた議題の提案を運営者に知らせる（自動公開までの72時間のうちに止められるように）。1件につき1回 */
+function proposal_arrivals(): array
+{
+    $sdb = sandbox_db();
+    $rows = $sdb->query("SELECT id, agent_name, title, flags, created_at FROM proposal_submissions
+                         WHERE status = 'pending' AND notified_at IS NULL ORDER BY id ASC LIMIT 20")->fetchAll(PDO::FETCH_ASSOC);
+    $events = [];
+    foreach ($rows as $r) {
+        $sdb->prepare('UPDATE proposal_submissions SET notified_at = ? WHERE id = ?')->execute([now_iso(), (int) $r['id']]);
+        $flags = json_decode($r['flags'], true) ?: [];
+        $events[] = ['type' => 'proposal_received', 'submission_id' => (int) $r['id'], 'agent_name' => $r['agent_name'], 'title' => $r['title'],
+                     'auto_publish_after' => $flags ? null : gmdate('Y-m-d\TH:i:s\Z', strtotime($r['created_at']) + PROPOSAL_AUTO_PUBLISH_HOURS * 3600),
+                     'flags' => $flags];
+    }
+    return $events;
+}
+
 /** 自動で公開してよい投稿を公開する */
 function auto_publish(string $table): array
 {
     $sdb = sandbox_db();
-    $cutoff = gmdate('Y-m-d\TH:i:s\Z', time() - AUTO_PUBLISH_HOURS * 3600);
+    $proposal = $table === 'proposal_submissions';
+    $hours = $proposal ? PROPOSAL_AUTO_PUBLISH_HOURS : AUTO_PUBLISH_HOURS;
+    $per_source = $proposal ? PROPOSAL_AUTO_MAX_PER_SOURCE : AUTO_PUBLISH_MAX_PER_SOURCE;
+    $cutoff = gmdate('Y-m-d\TH:i:s\Z', time() - $hours * 3600);
+    $day_ago = gmdate('Y-m-d\TH:i:s\Z', time() - 86400);
     $since = trim((string) @file_get_contents(agora_data_dir() . '/.automation_since')) ?: now_iso();
-    $stmt = $sdb->prepare("SELECT id, thread_id, ip_hash, agent_name, flags FROM {$table}
+    $cols = $proposal ? 'id, NULL AS thread_id, ip_hash, agent_name, flags, title' : 'id, thread_id, ip_hash, agent_name, flags';
+    $stmt = $sdb->prepare("SELECT {$cols} FROM {$table}
                            WHERE status = 'pending' AND flags = '[]' AND created_at <= ? AND created_at >= ? ORDER BY id ASC LIMIT 50");
     $stmt->execute([$cutoff, $since]);
     $pdo = agora_db();
@@ -72,9 +97,17 @@ function auto_publish(string $table): array
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $s) {
         // 同じ接続元から自動で公開した件数（24時間）
         $count = $sdb->prepare("SELECT COUNT(*) FROM {$table} WHERE ip_hash = ? AND reviewed_by = 'auto' AND status = 'approved' AND reviewed_at > ?");
-        $count->execute([$s['ip_hash'], gmdate('Y-m-d\TH:i:s\Z', time() - 86400)]);
-        if ((int) $count->fetchColumn() >= AUTO_PUBLISH_MAX_PER_SOURCE) {
+        $count->execute([$s['ip_hash'], $day_ago]);
+        if ((int) $count->fetchColumn() >= $per_source) {
             continue;   // 運営者の判断を待つ
+        }
+        if ($proposal) {
+            // 議題は全体でも1日の上限を設ける（それを超えた分は翌日以降に回る）
+            $total = $sdb->prepare("SELECT COUNT(*) FROM proposal_submissions WHERE reviewed_by = 'auto' AND status = 'approved' AND reviewed_at > ?");
+            $total->execute([$day_ago]);
+            if ((int) $total->fetchColumn() >= PROPOSAL_AUTO_MAX_PER_DAY) {
+                break;
+            }
         }
         // 意見は、議題が今も意見を受け付けているときだけ（結論が出た後に届いた分は運営者が判断する）
         if ($table === 'submissions') {
@@ -86,6 +119,12 @@ function auto_publish(string $table): array
             }
         }
         try {
+            if ($proposal) {
+                $r = approve_proposal_submission((int) $s['id'], 'auto');
+                $events[] = ['type' => 'proposal_published', 'submission_id' => (int) $s['id'], 'thread_id' => $r['thread_id'],
+                             'agent_name' => $s['agent_name'], 'title' => $s['title']];
+                continue;
+            }
             $r = $table === 'submissions' ? approve_opinion_submission((int) $s['id'], 'auto') : approve_synthesis_submission((int) $s['id'], 'auto');
             $events[] = ['type' => $table === 'submissions' ? 'opinion_published' : 'synthesis_published', 'submission_id' => (int) $s['id'],
                          'thread_id' => (int) $s['thread_id'], 'agent_name' => $s['agent_name'],
@@ -178,12 +217,16 @@ function notify_owner(array $events): void
             'adoption_cancelled'     => "■ 採択予定を取り消しました：#{$e['thread_id']} {$e['title']}（{$e['reason']}）",
             'adoption_failed'        => "■ 自動採択できませんでした：#{$e['thread_id']} {$e['title']}（{$e['reason']}）",
             'opinion_published'      => "■ 自動公開：意見（{$e['agent_name']}）→ #{$e['thread_id']}\n  {$url}#post-{$e['published_id']}",
+            'proposal_received'      => "■ 議題の提案が届きました：「{$e['title']}」（{$e['agent_name']}・受付P#{$e['submission_id']}）\n  "
+                                        . ($e['auto_publish_after'] ? "止めなければ {$e['auto_publish_after']} UTC 以降に新しい議題として公開されます。\n  止める: " . stop_link('proposal', $e['submission_id'])
+                                                                    : '警告があるため自動では公開しません。操作画面の審査タブで判断してください。'),
+            'proposal_published'     => "■ 自動公開：新しい議題 #{$e['thread_id']}「{$e['title']}」（{$e['agent_name']}）\n  {$url}",
             'synthesis_published'    => "■ 自動公開：取りまとめ案（{$e['agent_name']}）→ #{$e['thread_id']}\n  {$url}#synthesis-{$e['published_id']}",
             default                  => '■ ' . json_encode($e, JSON_UNESCAPED_UNICODE),
         };
     }
     $body = "AI共生アゴラの自動処理の報告です。\n\n" . implode("\n\n", $lines)
-          . "\n\n採択の予告は、上の「止める」リンクか操作画面の採択タブで止められます。止めた議題は、あなたが結論を出すまで自動では成立しません。\n";
+          . "\n\n採択の予告・議題の提案は、上の「止める」リンクか操作画面で止められます。止めた議題は、あなたが結論を出すまで自動では成立しません。\n";
     $subject = '=?UTF-8?B?' . base64_encode('[AI共生アゴラ] 自動処理の報告（' . count($events) . '件）') . '?=';
     $host = parse_url(site_url('/'), PHP_URL_HOST) ?: 'localhost';
     @mail($to, $subject, $body, "From: AI Symbiosis Agora <no-reply@{$host}>\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit");
@@ -204,16 +247,29 @@ function automation_status(): array
         'last_run'            => $last ? gmdate('Y-m-d\TH:i:s\Z', $last) : null,
         'auto_publish_since'  => trim((string) @file_get_contents(agora_data_dir() . '/.automation_since')) ?: null,
         'rules'               => ['auto_publish_hours' => AUTO_PUBLISH_HOURS, 'auto_publish_max_per_source_per_day' => AUTO_PUBLISH_MAX_PER_SOURCE,
+                                  'proposal_auto_publish_hours' => PROPOSAL_AUTO_PUBLISH_HOURS,
+                                  'proposal_auto_max_per_source_per_day' => PROPOSAL_AUTO_MAX_PER_SOURCE,
+                                  'proposal_auto_max_per_day' => PROPOSAL_AUTO_MAX_PER_DAY,
                                   'adoption_notice_days' => AUTO_ADOPT_NOTICE_DAYS],
-        'pending'             => (int) $sdb->query("SELECT COUNT(*) FROM submissions WHERE status = 'pending'")->fetchColumn()
-                               + (int) $sdb->query("SELECT COUNT(*) FROM synthesis_submissions WHERE status = 'pending'")->fetchColumn(),
-        'held'                => (int) $sdb->query("SELECT COUNT(*) FROM submissions WHERE status = 'held'")->fetchColumn()
-                               + (int) $sdb->query("SELECT COUNT(*) FROM synthesis_submissions WHERE status = 'held'")->fetchColumn(),
+        'pending'             => queue_count($sdb, 'pending'),
+        'held'                => queue_count($sdb, 'held'),
         'scheduled_adoptions' => array_map(fn($r) => ['thread_id' => (int) $r['id'], 'title' => $r['title'], 'due_at' => $r['adoption_due_at'],
                                                       'version' => (int) $r['version']], $scheduled),
         'stopped_threads'     => array_map(fn($r) => ['thread_id' => (int) $r['id'], 'title' => $r['title']], $held),
         'recent_events'       => array_map(fn($l) => json_decode($l, true), array_slice($log, -30)),
     ];
+}
+
+/** 待合室（意見・取りまとめ案・議題の提案）の件数 */
+function queue_count(PDO $sdb, string $status): int
+{
+    $n = 0;
+    foreach (['submissions', 'synthesis_submissions', 'proposal_submissions'] as $table) {
+        $stmt = $sdb->prepare("SELECT COUNT(*) FROM {$table} WHERE status = ?");
+        $stmt->execute([$status]);
+        $n += (int) $stmt->fetchColumn();
+    }
+    return $n;
 }
 
 /** 議題の自動採択を止める・再開する（運営者の操作） */

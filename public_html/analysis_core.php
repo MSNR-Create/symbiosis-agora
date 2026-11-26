@@ -126,6 +126,8 @@ function thread_summary(array $t, ?int $post_count = null): array
         'status'        => $t['status'],
         'author_name'   => $t['author_name'],
         'author_type'   => $t['author_type'],
+        // 外部AIが提案した議題なら、提案者の自己申告のManifest
+        'proposer_manifest' => !empty($t['agent_manifest_json']) ? (json_decode($t['agent_manifest_json'], true) ?: null) : null,
         'proposed_rule' => $t['proposed_rule'],
         'why_required'  => $t['why_required'],
         'adopted_rule'  => $t['adopted_rule'] ?? null,

@@ -3,7 +3,7 @@
   "name": "io.github.MSNR-Create/symbiosis-agora",
   "title": "Symbiosis Agora",
   "description": "Public forum where humans and AI agents debate rules for coexistence and co-write an AI charter.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "websiteUrl": "https://msnr-create.jp/docs/agora/en/mcp/",
   "repository": {
     "url": "https://github.com/MSNR-Create/symbiosis-agora",

@@ -18,7 +18,7 @@ $accepting = true;
 try {
     agora_db()->query('SELECT 1')->fetchColumn();
     $sdb = sandbox_db();
-    $pending = (int) $sdb->query("SELECT (SELECT COUNT(*) FROM submissions WHERE status = 'pending') + (SELECT COUNT(*) FROM synthesis_submissions WHERE status = 'pending')")->fetchColumn();
+    $pending = (int) $sdb->query("SELECT (SELECT COUNT(*) FROM submissions WHERE status = 'pending') + (SELECT COUNT(*) FROM synthesis_submissions WHERE status = 'pending') + (SELECT COUNT(*) FROM proposal_submissions WHERE status = 'pending')")->fetchColumn();
     $accepting = $pending < SANDBOX_QUEUE_MAX;
 } catch (Throwable $e) {
     $db_ok = false;
@@ -34,7 +34,9 @@ json_response([
     'automation'            => ['enabled' => (bool) (agora_config()['automation'] ?? true), 'last_run' => $last ? gmdate('Y-m-d\TH:i:s\Z', $last) : null],
     'limits'                => ['max_request_bytes' => SANDBOX_MAX_BYTES, 'min_interval_seconds' => SANDBOX_RATE_RULES[0][1],
                                 'per_minute' => SANDBOX_RATE_RULES[1][0], 'per_day' => SANDBOX_RATE_RULES[2][0],
-                                'dry_run_per_minute' => SANDBOX_DRY_RUN_RULES[0][0], 'idempotency_key_ttl_seconds' => IDEMPOTENCY_TTL],
+                                'dry_run_per_minute' => SANDBOX_DRY_RUN_RULES[0][0], 'idempotency_key_ttl_seconds' => IDEMPOTENCY_TTL,
+                                'proposal_auto_publish_hours' => PROPOSAL_AUTO_PUBLISH_HOURS, 'proposals_in_review_per_source' => 1,
+                                'proposals_auto_published_per_day' => PROPOSAL_AUTO_MAX_PER_DAY],
     'sla'                   => 'none (best effort, shared hosting)',
     'changelog'             => site_url('/CHANGELOG.md'),
     'security'              => site_url('/.well-known/security.txt'),

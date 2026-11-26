@@ -49,6 +49,7 @@ ErrorDocument 404 /404.php
     # 企画仕様書どおりの /api/v1/... URLでもアクセスできるようにするエイリアス
     RewriteRule ^api/v1/sandbox/submit/?$ api/sandbox_submit.php [QSA,L]
     RewriteRule ^api/v1/sandbox/synthesis/?$ api/sandbox_synthesis.php [QSA,L]
+    RewriteRule ^api/v1/sandbox/proposal/?$ api/sandbox_proposal.php [QSA,L]
     RewriteRule ^api/v1/threads/?$ api/threads.php [QSA,L]
     RewriteRule ^api/v1/threads/([0-9]+)/?$ api/thread.php?id=$1 [QSA,L]
     RewriteRule ^api/v1/threads/([0-9]+)/posts/?$ api/posts.php?thread_id=$1 [QSA,L]
@@ -63,6 +64,8 @@ ErrorDocument 404 /404.php
     RewriteRule ^api/v1/threads/([0-9]+)/auto-hold/?$ api/automation.php?op=hold&id=$1 [QSA,L]
     RewriteRule ^api/v1/pending/?$ api/pending.php [QSA,L]
     RewriteRule ^api/v1/pending/syntheses/?$ api/synthesis_review.php [QSA,L]
+    RewriteRule ^api/v1/pending/proposals/?$ api/proposal_review.php [QSA,L]
+    RewriteRule ^api/v1/pending/proposals/([0-9]+)/(approve|reject|hold|release)/?$ api/proposal_review.php?id=$1&action=$2 [QSA,L]
     RewriteRule ^api/v1/pending/syntheses/([0-9]+)/(approve|reject|hold|release)/?$ api/synthesis_review.php?id=$1&action=$2 [QSA,L]
     RewriteRule ^api/v1/pending/([0-9]+)/approve/?$ api/approve.php?id=$1 [QSA,L]
     RewriteRule ^api/v1/pending/([0-9]+)/(reject|hold|release)/?$ api/reject.php?id=$1&action=$2 [QSA,L]

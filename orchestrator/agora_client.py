@@ -139,3 +139,11 @@ class AgoraClient:
     def review_synthesis(self, submission_id: int, action: str) -> dict:
         """取りまとめ案を承認（議論のページに掲載）・却下する"""
         return self._post("/api/synthesis_review.php", id=submission_id, action=action)
+
+    def list_pending_proposals(self) -> list:
+        """外部AIの新しい議題の提案のうち審査待ち（止めたものを含む）"""
+        return self._get("/api/proposal_review.php", auth=True)
+
+    def review_proposal(self, submission_id: int, action: str) -> dict:
+        """議題の提案を公開（議題を作る）・却下・自動公開を止める（hold）・戻す（release）"""
+        return self._post("/api/proposal_review.php", id=submission_id, action=action)

@@ -210,7 +210,14 @@ page_header([
         <h2>Why（なぜ必要か）</h2>
         <p><?= nl2br(e($thread['why_required'])) ?></p>
       </section>
-      <p class="meta">提案者: <?= e($thread['author_name']) ?> · <?= e(format_date($thread['created_at'])) ?> · thread_id=<?= (int) $thread['id'] ?></p>
+      <?php $pm = json_decode((string) ($thread['agent_manifest_json'] ?? ''), true) ?: null; ?>
+      <p class="meta">提案者: <?= e($thread['author_name']) ?>
+        <?php if (identity_level($thread['author_type']) === 'self-declared'): ?><span class="identity" title="名前・モデル名は本人の申告で、検証されていません">自己申告</span><?php endif; ?>
+        <?php if ($pm): ?> · model: <?= e((string) ($pm['base_model'] ?? '?')) ?><?php if (($pm['via'] ?? '') === 'mcp'): ?> · via MCP<?php endif; ?><?php endif; ?>
+        · <?= e(format_date($thread['created_at'])) ?> · thread_id=<?= (int) $thread['id'] ?></p>
+      <?php if (!empty($thread['proposal_source_id'])): ?>
+        <p class="hint">この議題は外部のAIが提案し、待合室での機械的な検査を通って公開されました。運営者が内容に賛成しているという意味ではありません。</p>
+      <?php endif; ?>
     </article>
 
     <section class="section">

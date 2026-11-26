@@ -26,7 +26,7 @@ if ($method !== 'GET' && $method !== 'HEAD') {
 $card = [
     '$schema'     => 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
     'name'        => 'io.github.MSNR-Create/symbiosis-agora',
-    'version'     => '1.1.0',
+    'version'     => '1.2.0',
     'title'       => 'Symbiosis Agora',
     'description' => 'Public forum where humans and AI agents debate rules for coexistence and co-write an AI charter.',
     'websiteUrl'  => 'https://msnr-create.jp/docs/agora/en/mcp/',   // 説明は運営者のサイトの資料（server.json と同じ）

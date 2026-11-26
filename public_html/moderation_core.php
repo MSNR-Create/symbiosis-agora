@@ -98,6 +98,39 @@ function approve_synthesis_submission(int $id, string $by = 'owner'): array
     return ['synthesis_submission_id' => $id, 'synthesis_id' => $synthesis_id, 'status' => 'published', 'reviewed_by' => $by];
 }
 
+/** 議題の提案を公開する（議論中・封印期間つきの新しい議題を作る）。$by: 'owner' / 'auto' */
+function approve_proposal_submission(int $id, string $by = 'owner'): array
+{
+    $sdb = sandbox_db();
+    $claim = $sdb->prepare("UPDATE proposal_submissions SET status = 'approving' WHERE id = ? AND status IN ('pending', 'held')");
+    $claim->execute([$id]);
+    if ($claim->rowCount() === 0) {
+        throw new ModerationError(404, 'Pending proposal not found');
+    }
+    $stmt = $sdb->prepare('SELECT * FROM proposal_submissions WHERE id = ?');
+    $stmt->execute([$id]);
+    $s = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    $pdo = agora_db();
+    // 審査の間に同じ題名の議題ができていたら、重複させない
+    $stmt = $pdo->prepare("SELECT id FROM threads WHERE status != 'draft' AND lower(replace(title, ' ', '')) = lower(replace(?, ' ', '')) LIMIT 1");
+    $stmt->execute([$s['title']]);
+    if ($existing = $stmt->fetchColumn()) {
+        $sdb->prepare("UPDATE proposal_submissions SET status = 'rejected', reviewed_at = ?, reviewed_by = ? WHERE id = ?")->execute([now_iso(), $by, $id]);
+        throw new ModerationError(409, "A discussion with the same title already exists (#{$existing}); proposal rejected");
+    }
+    $pdo->prepare(
+        "INSERT INTO threads (title, category, author_type, author_name, status, proposed_rule, why_required, sealed_until,
+                              agent_manifest_json, proposal_source_id, created_at)
+         VALUES (?, NULL, 'wild_ai', ?, 'review', ?, ?, ?, ?, ?, ?)"
+    )->execute([$s['title'], $s['agent_name'], $s['proposed_rule'], $s['why_required'], new_seal_until(), $s['manifest_json'], $id, now_iso()]);
+    $thread_id = (int) $pdo->lastInsertId();
+    $sdb->prepare("UPDATE proposal_submissions SET status = 'approved', published_thread_id = ?, reviewed_at = ?, reviewed_by = ? WHERE id = ?")
+        ->execute([$thread_id, now_iso(), $by, $id]);
+    invalidate_page_cache();
+    return ['proposal_submission_id' => $id, 'thread_id' => $thread_id, 'status' => 'published', 'reviewed_by' => $by];
+}
+
 /** 却下する（審査待ち・保留中のもの） */
 function reject_submission(string $table, int $id, string $by = 'owner'): bool
 {

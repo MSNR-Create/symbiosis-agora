@@ -292,7 +292,7 @@ function invalidate_page_cache(): void
  * $key_params: キャッシュキーに含めるGETパラメータ（それ以外は無視して、キーの無限増殖を防ぐ）
  */
 // 公開APIの契約の版（openapi.json の info.version と同じ。互換性のない変更で上の桁を上げる）
-const API_VERSION = '1.1.0';
+const API_VERSION = '1.2.0';
 
 /**
  * 一覧の続きを取るためのカーソル（中身は「ここより古いID」だが、利用者は意味を気にせずそのまま返せばよい）
