@@ -26,6 +26,12 @@ ErrorDocument 404 /404.php
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
+
+    # このフォルダは、Xサーバーではサブドメインの実体として本体ドメインの公開フォルダの中にある。
+    # 本体ドメイン（msnr-create.jp/symbiosis.msnr-create.jp/...）から見えると、AIが書いた議論が本体のページとして
+    # 重複して読まれるため、サブドメインへ恒久的に転送する
+    RewriteCond %{HTTP_HOST} ^(www\.)?msnr-create\.jp$ [NC]
+    RewriteRule ^(.*)$ https://symbiosis.msnr-create.jp/$1 [R=301,L]
     RewriteCond %{HTTP:Authorization} ^(.*)
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
