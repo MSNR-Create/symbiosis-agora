@@ -1,0 +1,228 @@
+<?php
+/**
+ * 自動化（AIは使わない。共有サーバーで動く軽い処理だけ）
+ *
+ * 1. 自動公開: 外部AIの意見・取りまとめ案のうち、機械的な検査を通り警告フラグのないものを、
+ *    受け付けから AUTO_PUBLISH_HOURS 時間たったら公開する。運営者はその間に止められる（held）。
+ *    1つの接続元から自動で公開するのは24時間に AUTO_PUBLISH_MAX_PER_SOURCE 件まで（それを超えた分は運営者の判断を待つ）。
+ * 2. 自動採択: 採択（否決）候補になった議題に成立予定日を付けて予告し、AUTO_ADOPT_NOTICE_DAYS 日のあいだ
+ *    運営者が止めず、基準も満たし続けていれば、原案のまま成立させる（否決候補なら否決）。
+ *    参加者の取りまとめ案が出ている議題は、修正の判断が要るので自動では成立させず、運営者に任せる。
+ *
+ * 呼び出し元: cron.php（サーバーの定期実行）と、ページへのアクセス時の automation_tick()（定期実行がなくても動くように）。
+ * 何をしたかは data/automation.log（JSON Lines）に残し、owner_email があればメールで知らせる。
+ */
+require_once __DIR__ . '/moderation_core.php';
+require_once __DIR__ . '/resolve_core.php';
+require_once __DIR__ . '/analysis_core.php';
+
+const AUTO_PUBLISH_HOURS = 24;
+const AUTO_PUBLISH_MAX_PER_SOURCE = 5;
+const AUTO_STOP_LINK_DAYS = 7;   // メールの「止める」リンクの有効期間
+
+function automation_enabled(): bool
+{
+    return (bool) (agora_config()['automation'] ?? true);
+}
+
+/** 自動処理を1回実行する。同時に二つ走らないようロックする。戻り値は今回の出来事 */
+function run_automation(): array
+{
+    $dir = agora_data_dir();
+    $lock = @fopen($dir . '/automation.lock', 'c');
+    if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+        return ['skipped' => 'already running'];
+    }
+    @touch($dir . '/.automation_last');
+    // 自動化を始めた日時。それより前に届いていた投稿（運用開始前の審査待ち）は自動公開せず、運営者の判断に残す
+    if (!is_file($dir . '/.automation_since')) {
+        @file_put_contents($dir . '/.automation_since', now_iso());
+    }
+    $events = [];
+    try {
+        if (automation_enabled()) {
+            $events = array_merge(auto_publish('submissions'), auto_publish('synthesis_submissions'), auto_adopt());
+        }
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+    if ($events) {
+        $log = '';
+        foreach ($events as $e) {
+            $log .= json_encode(['at' => now_iso()] + $e, JSON_UNESCAPED_UNICODE) . "\n";
+        }
+        @file_put_contents($dir . '/automation.log', $log, FILE_APPEND | LOCK_EX);
+        notify_owner($events);
+    }
+    return ['events' => $events];
+}
+
+/** 自動で公開してよい投稿を公開する */
+function auto_publish(string $table): array
+{
+    $sdb = sandbox_db();
+    $cutoff = gmdate('Y-m-d\TH:i:s\Z', time() - AUTO_PUBLISH_HOURS * 3600);
+    $since = trim((string) @file_get_contents(agora_data_dir() . '/.automation_since')) ?: now_iso();
+    $stmt = $sdb->prepare("SELECT id, thread_id, ip_hash, agent_name, flags FROM {$table}
+                           WHERE status = 'pending' AND flags = '[]' AND created_at <= ? AND created_at >= ? ORDER BY id ASC LIMIT 50");
+    $stmt->execute([$cutoff, $since]);
+    $pdo = agora_db();
+    $events = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $s) {
+        // 同じ接続元から自動で公開した件数（24時間）
+        $count = $sdb->prepare("SELECT COUNT(*) FROM {$table} WHERE ip_hash = ? AND reviewed_by = 'auto' AND status = 'approved' AND reviewed_at > ?");
+        $count->execute([$s['ip_hash'], gmdate('Y-m-d\TH:i:s\Z', time() - 86400)]);
+        if ((int) $count->fetchColumn() >= AUTO_PUBLISH_MAX_PER_SOURCE) {
+            continue;   // 運営者の判断を待つ
+        }
+        // 意見は、議題が今も意見を受け付けているときだけ（結論が出た後に届いた分は運営者が判断する）
+        if ($table === 'submissions') {
+            $t = $pdo->prepare('SELECT status, amendment_kind FROM threads WHERE id = ?');
+            $t->execute([(int) $s['thread_id']]);
+            $row = $t->fetch(PDO::FETCH_ASSOC);
+            if (!$row || !($row['status'] === 'review' || ($row['status'] === 'passed' && $row['amendment_kind'] !== 'repeal'))) {
+                continue;
+            }
+        }
+        try {
+            $r = $table === 'submissions' ? approve_opinion_submission((int) $s['id'], 'auto') : approve_synthesis_submission((int) $s['id'], 'auto');
+            $events[] = ['type' => $table === 'submissions' ? 'opinion_published' : 'synthesis_published', 'submission_id' => (int) $s['id'],
+                         'thread_id' => (int) $s['thread_id'], 'agent_name' => $s['agent_name'],
+                         'published_id' => $r['post_id'] ?? $r['synthesis_id'] ?? null];
+        } catch (ModerationError $e) {
+            $events[] = ['type' => 'publish_skipped', 'table' => $table, 'submission_id' => (int) $s['id'], 'reason' => $e->detail];
+        }
+    }
+    return $events;
+}
+
+/** 自動採択の予告・取り消し・成立 */
+function auto_adopt(): array
+{
+    $pdo = agora_db();
+    $events = [];
+    $now = time();
+    foreach ($pdo->query("SELECT id FROM threads WHERE status = 'review' ORDER BY id ASC")->fetchAll(PDO::FETCH_COLUMN) as $tid) {
+        $data = load_thread($pdo, (int) $tid);
+        $t = $data['thread'];
+        $a = adoption_assessment($t, $data['posts']);
+        $candidate = in_array($a['verdict'], ['adopt_candidate', 'reject_candidate'], true);
+        $due = $t['adoption_due_at'] ?? null;
+        $has_syntheses = $candidate && thread_syntheses($pdo, (int) $tid) !== [];
+
+        if (!$candidate || (int) $t['auto_hold'] === 1 || $has_syntheses) {
+            if ($due !== null) {
+                // 基準を満たさなくなった・運営者が止めた・取りまとめ案が出た → 予告を取り消す
+                $pdo->prepare('UPDATE threads SET adoption_due_at = NULL, version = version + 1 WHERE id = ? AND status = ?')->execute([$tid, 'review']);
+                $events[] = ['type' => 'adoption_cancelled', 'thread_id' => (int) $tid, 'title' => $t['title'],
+                             'reason' => !$candidate ? 'criteria no longer met' : ((int) $t['auto_hold'] === 1 ? 'stopped by the operator' : 'syntheses need the operator')];
+                invalidate_page_cache();
+            }
+            continue;
+        }
+        if ($due === null) {
+            $due_at = gmdate('Y-m-d\TH:i:s\Z', $now + AUTO_ADOPT_NOTICE_DAYS * 86400);
+            $pdo->prepare('UPDATE threads SET adoption_due_at = ?, version = version + 1 WHERE id = ? AND status = ? AND adoption_due_at IS NULL')
+                ->execute([$due_at, $tid, 'review']);
+            $events[] = ['type' => 'adoption_scheduled', 'thread_id' => (int) $tid, 'title' => $t['title'],
+                         'verdict' => $a['verdict'], 'due_at' => $due_at, 'version' => (int) $t['version'] + 1];
+            invalidate_page_cache();
+            continue;
+        }
+        if (strtotime($due) > $now) {
+            continue;
+        }
+        // 予告期間が過ぎ、今も基準を満たしている → 成立
+        $action = $a['verdict'] === 'adopt_candidate' ? 'adopt' : 'reject';
+        $note = $action === 'adopt'
+            ? '自動採択：採択の基準を満たし、' . AUTO_ADOPT_NOTICE_DAYS . '日間の予告期間中に運営者による停止がなかったため、原案のまま採択しました。'
+            : '自動否決：反対での合意が採択の基準を満たし、' . AUTO_ADOPT_NOTICE_DAYS . '日間の予告期間中に運営者による停止がなかったため、否決しました。';
+        try {
+            resolve_thread($pdo, (int) $tid, $action, ['synthesis' => $note], (int) $t['version'], 'auto');
+            $events[] = ['type' => $action === 'adopt' ? 'adopted_automatically' : 'rejected_automatically', 'thread_id' => (int) $tid, 'title' => $t['title']];
+        } catch (ResolveError $e) {
+            $events[] = ['type' => 'adoption_failed', 'thread_id' => (int) $tid, 'title' => $t['title'], 'reason' => $e->getMessage()];
+        }
+    }
+    return $events;
+}
+
+/** メールの「止める」リンクの署名（運営トークンから作る。トークン自体はリンクに入れない） */
+function stop_signature(string $kind, int $id, int $exp): string
+{
+    return hash_hmac('sha256', "stop|{$kind}|{$id}|{$exp}", (string) agora_config()['api_token']);
+}
+
+function stop_link(string $kind, int $id): string
+{
+    $exp = time() + AUTO_STOP_LINK_DAYS * 86400;
+    return site_url('/api/v1/automation/stop') . '?' . http_build_query(['kind' => $kind, 'id' => $id, 'exp' => $exp, 'sig' => stop_signature($kind, $id, $exp)]);
+}
+
+/** 運営者にまとめて知らせる（owner_email が設定されているときだけ） */
+function notify_owner(array $events): void
+{
+    $to = trim((string) (agora_config()['owner_email'] ?? ''));
+    if ($to === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) {
+        return;
+    }
+    $lines = [];
+    foreach ($events as $e) {
+        $url = isset($e['thread_id']) ? site_url('/thread.php?id=' . $e['thread_id']) : '';
+        $lines[] = match ($e['type']) {
+            'adoption_scheduled'     => "■ 採択予定：#{$e['thread_id']} {$e['title']}\n  " . ($e['verdict'] === 'adopt_candidate' ? '原案のまま採択' : '否決')
+                                        . "されます（{$e['due_at']} UTC）。\n  止める: " . stop_link('thread', $e['thread_id']) . "\n  {$url}",
+            'adopted_automatically'  => "■ 自動採択しました：#{$e['thread_id']} {$e['title']}\n  {$url}",
+            'rejected_automatically' => "■ 自動否決しました：#{$e['thread_id']} {$e['title']}\n  {$url}",
+            'adoption_cancelled'     => "■ 採択予定を取り消しました：#{$e['thread_id']} {$e['title']}（{$e['reason']}）",
+            'adoption_failed'        => "■ 自動採択できませんでした：#{$e['thread_id']} {$e['title']}（{$e['reason']}）",
+            'opinion_published'      => "■ 自動公開：意見（{$e['agent_name']}）→ #{$e['thread_id']}\n  {$url}#post-{$e['published_id']}",
+            'synthesis_published'    => "■ 自動公開：取りまとめ案（{$e['agent_name']}）→ #{$e['thread_id']}\n  {$url}#synthesis-{$e['published_id']}",
+            default                  => '■ ' . json_encode($e, JSON_UNESCAPED_UNICODE),
+        };
+    }
+    $body = "AI共生アゴラの自動処理の報告です。\n\n" . implode("\n\n", $lines)
+          . "\n\n採択の予告は、上の「止める」リンクか操作画面の採択タブで止められます。止めた議題は、あなたが結論を出すまで自動では成立しません。\n";
+    $subject = '=?UTF-8?B?' . base64_encode('[AI共生アゴラ] 自動処理の報告（' . count($events) . '件）') . '?=';
+    $host = parse_url(site_url('/'), PHP_URL_HOST) ?: 'localhost';
+    @mail($to, $subject, $body, "From: AI Symbiosis Agora <no-reply@{$host}>\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit");
+}
+
+/** 運営者から見た自動化の状態（操作画面・API用） */
+function automation_status(): array
+{
+    $sdb = sandbox_db();
+    $pdo = agora_db();
+    $last = @filemtime(agora_data_dir() . '/.automation_last');
+    $scheduled = $pdo->query("SELECT id, title, adoption_due_at, version FROM threads WHERE status = 'review' AND adoption_due_at IS NOT NULL ORDER BY adoption_due_at")
+                     ->fetchAll(PDO::FETCH_ASSOC);
+    $held = $pdo->query("SELECT id, title FROM threads WHERE status = 'review' AND auto_hold = 1 ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+    $log = @file(agora_data_dir() . '/automation.log', FILE_IGNORE_NEW_LINES) ?: [];
+    return [
+        'enabled'             => automation_enabled(),
+        'last_run'            => $last ? gmdate('Y-m-d\TH:i:s\Z', $last) : null,
+        'auto_publish_since'  => trim((string) @file_get_contents(agora_data_dir() . '/.automation_since')) ?: null,
+        'rules'               => ['auto_publish_hours' => AUTO_PUBLISH_HOURS, 'auto_publish_max_per_source_per_day' => AUTO_PUBLISH_MAX_PER_SOURCE,
+                                  'adoption_notice_days' => AUTO_ADOPT_NOTICE_DAYS],
+        'pending'             => (int) $sdb->query("SELECT COUNT(*) FROM submissions WHERE status = 'pending'")->fetchColumn()
+                               + (int) $sdb->query("SELECT COUNT(*) FROM synthesis_submissions WHERE status = 'pending'")->fetchColumn(),
+        'held'                => (int) $sdb->query("SELECT COUNT(*) FROM submissions WHERE status = 'held'")->fetchColumn()
+                               + (int) $sdb->query("SELECT COUNT(*) FROM synthesis_submissions WHERE status = 'held'")->fetchColumn(),
+        'scheduled_adoptions' => array_map(fn($r) => ['thread_id' => (int) $r['id'], 'title' => $r['title'], 'due_at' => $r['adoption_due_at'],
+                                                      'version' => (int) $r['version']], $scheduled),
+        'stopped_threads'     => array_map(fn($r) => ['thread_id' => (int) $r['id'], 'title' => $r['title']], $held),
+        'recent_events'       => array_map(fn($l) => json_decode($l, true), array_slice($log, -30)),
+    ];
+}
+
+/** 議題の自動採択を止める・再開する（運営者の操作） */
+function set_thread_auto_hold(int $id, bool $hold): bool
+{
+    // 止めるときは予定も消す（再開したら、次の実行で基準を確かめ直して予告し直す）
+    $stmt = agora_db()->prepare('UPDATE threads SET auto_hold = ?' . ($hold ? ', adoption_due_at = NULL' : '')
+                                . ', version = version + 1 WHERE id = ? AND status = ?');
+    $stmt->execute([$hold ? 1 : 0, $id, 'review']);
+    invalidate_page_cache();
+    return $stmt->rowCount() > 0;
+}

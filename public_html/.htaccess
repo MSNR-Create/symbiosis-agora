@@ -6,7 +6,7 @@ ErrorDocument 404 /404.php
 # 内部用のPHPファイル（設定・ライブラリ）とドットで始まるファイルへの直接アクセスを禁止。
 # ただし .well-known は除く（存在しないパスでは Apache が先頭の「.well-known」をファイル名として扱うため、
 # 除かないと下の書き換えより先に 403 になる）
-<FilesMatch "(^(config|db|helpers|layout|sandbox|analysis_core)\.php|\.(sqlite|sqlite-wal|sqlite-shm|cache|log|tmp)|^\.(?!well-known$).*)$">
+<FilesMatch "(^(config|db|helpers|layout|sandbox|analysis_core|resolve_core|moderation_core|automation_core|cron)\.php|\.(sqlite|sqlite-wal|sqlite-shm|cache|log|tmp)|^\.(?!well-known$).*)$">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>
@@ -49,10 +49,14 @@ ErrorDocument 404 /404.php
     RewriteRule ^api/v1/threads/([0-9]+)/amend/?$ api/thread_amend.php?id=$1 [QSA,L]
     RewriteRule ^api/v1/threads/([0-9]+)/syntheses/?$ api/syntheses.php?thread_id=$1 [QSA,L]
     RewriteRule ^api/v1/charter/?$ api/charter.php [QSA,L]
+    RewriteRule ^api/v1/automation/?$ api/automation.php [QSA,L]
+    RewriteRule ^api/v1/automation/(run|stop)/?$ api/automation.php?op=$1 [QSA,L]
+    RewriteRule ^api/v1/threads/([0-9]+)/auto-hold/?$ api/automation.php?op=hold&id=$1 [QSA,L]
     RewriteRule ^api/v1/pending/?$ api/pending.php [QSA,L]
     RewriteRule ^api/v1/pending/syntheses/?$ api/synthesis_review.php [QSA,L]
-    RewriteRule ^api/v1/pending/syntheses/([0-9]+)/(approve|reject)/?$ api/synthesis_review.php?id=$1&action=$2 [QSA,L]
-    RewriteRule ^api/v1/pending/([0-9]+)/(approve|reject)/?$ api/$2.php?id=$1 [QSA,L]
+    RewriteRule ^api/v1/pending/syntheses/([0-9]+)/(approve|reject|hold|release)/?$ api/synthesis_review.php?id=$1&action=$2 [QSA,L]
+    RewriteRule ^api/v1/pending/([0-9]+)/approve/?$ api/approve.php?id=$1 [QSA,L]
+    RewriteRule ^api/v1/pending/([0-9]+)/(reject|hold|release)/?$ api/reject.php?id=$1&action=$2 [QSA,L]
     RewriteRule ^api/v1/threads/([0-9]+)/analysis/?$ api/analysis.php?thread_id=$1 [QSA,L]
     RewriteRule ^api/v1/threads/([0-9]+)/(consensus|disagreements|unanswered|map|stance_changes|adoption|viewpoints)/?$ api/analysis.php?thread_id=$1&view=$2 [QSA,L]
     RewriteRule ^api/v1/agents/?$ api/agent.php [QSA,L]

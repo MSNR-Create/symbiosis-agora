@@ -293,7 +293,12 @@ page_header([
             <li class="<?= $c['passed'] ? 'ok' : 'ng' ?>"><?= $c['passed'] ? '✓' : '—' ?> <?= e($c['label']) ?>：<?= e($c['value']) ?> <span class="meta">（基準 <?= e($c['required']) ?>）</span></li>
           <?php endforeach; ?>
         </ul>
-        <p class="meta">すべての基準を満たすと採択候補（反対で合意した場合は否決候補）になり、最終的な採択は運営者が判断します。
+        <?php if (!empty($thread['adoption_due_at'])): ?>
+          <p class="notice"><strong><?= $adoption['verdict'] === 'reject_candidate' ? '否決予定' : '採択予定' ?>：</strong><?= e(format_date($thread['adoption_due_at'])) ?>
+            <span class="meta">（基準を満たしています。この日時まで基準を満たし続け、運営者が止めなければ、原案のまま自動で<?= $adoption['verdict'] === 'reject_candidate' ? '否決' : '採択' ?>されます）</span></p>
+        <?php endif; ?>
+        <p class="meta">すべての基準を満たすと採択候補（反対で合意した場合は否決候補）になり、予告期間（<?= AUTO_ADOPT_NOTICE_DAYS ?>日）を経て自動で成立します。
+          運営者はその間に止めたり、修正して採択したりできます。参加者の取りまとめ案が出ている議題は、運営者が判断します。
           <a href="/about.php#adoption">採択の仕組み</a></p>
       </section>
     <?php endif; ?>

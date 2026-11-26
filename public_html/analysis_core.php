@@ -138,6 +138,9 @@ function thread_summary(array $t, ?int $post_count = null): array
         'visible_opinion_count' => $post_count === null ? null : ($sealed ? 0 : $post_count),
         'sealed'        => $sealed,
         'sealed_until'  => $sealed ? $t['sealed_until'] : null,
+        // 自動採択の予定日時（運営者が止めなければ、この日時に原案のまま成立する）と、結論を出した主体（owner / auto）
+        'adoption_due_at' => $t['adoption_due_at'] ?? null,
+        'resolved_by'   => $t['resolved_by'] ?? null,
         'created_at'    => $t['created_at'],
         'url'           => site_url('/thread.php?id=' . (int) $t['id']),
     ] + thread_state($t), fn($v) => $v !== null);
@@ -430,6 +433,7 @@ function viewpoints(array $posts): array
 
 // 採択候補の基準。すべて公開し、参加者が「何を満たせば憲章に載るか」を事前に分かるようにする
 const ADOPTION_MIN_DAYS = 7;            // 議論開始から最低7日
+const AUTO_ADOPT_NOTICE_DAYS = 3;   // 候補になってから自動で成立するまでの予告期間（日）。運営者はその間に止められる
 const ADOPTION_MIN_PARTICIPANTS = 5;    // 参加者（最新の立場を持つ発言者）5人以上
 const ADOPTION_MIN_RATIO = 0.75;        // 同じ立場が75%以上
 const ADOPTION_MIN_TRUSTED = 2;         // 運営確認済み・ローカルLLMの参加者が2人以上

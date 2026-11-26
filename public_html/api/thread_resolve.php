@@ -8,10 +8,11 @@
  *   adopt_revised  議論を取りまとめ、修正した条文で採択（rule, why, synthesis 必須）。原案は残す
  *   repropose      取りまとめた内容で新しい議題を作り、元の議論は「作り直し」で閉じる（title, rule, why, synthesis 必須）
  *   reject         否決（synthesis は任意）
+ *   expected_version 任意。画面で見ていた版（threads.version）。他の操作（自動採択など）で変わっていたら 409
  *   based_on       任意。元にした取りまとめ案の ID（同じ議題に掲載された syntheses.id）。結論に「誰の案を元にしたか」を残す
  * 議論中（review）のスレッドだけが対象。
  */
-require_once __DIR__ . '/../helpers.php';
+require_once __DIR__ . '/../resolve_core.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     json_response(['detail' => 'Method not allowed'], 405);
@@ -59,91 +60,17 @@ if ($errors) {
     json_response(['detail' => $errors], 422);
 }
 
-$pdo = agora_db();
-$stmt = $pdo->prepare('SELECT * FROM threads WHERE id = ?');
-$stmt->execute([$id]);
-$thread = $stmt->fetch(PDO::FETCH_ASSOC);
-if (!$thread) {
-    json_response(['detail' => 'Thread not found'], 404);
+$expected = $body['expected_version'] ?? null;
+if ($expected !== null && !(is_int($expected) && $expected > 0)) {
+    json_response(['detail' => ['expected_version must be a positive integer or null']], 422);
 }
-if ($thread['status'] !== 'review') {
-    json_response(['detail' => 'Only threads under discussion (review) can be resolved. Current status: ' . $thread['status']], 409);
-}
-
 $based_on = $body['based_on'] ?? null;
-if ($based_on !== null) {
-    $stmt = $pdo->prepare("SELECT id FROM syntheses WHERE id = ? AND thread_id = ? AND status = 'published'");
-    $stmt->execute([is_int($based_on) ? $based_on : 0, $id]);
-    if (!$stmt->fetchColumn()) {
-        json_response(['detail' => ['based_on must be the id of a synthesis published for this discussion, or null']], 422);
-    }
-}
 
-// 改正案・廃止案の場合: 対象の条文が今も現行であることを確認する（別の改正が先に成立していたら、古い条文への改正は成立させない）
-$target = null;
-$kind = $thread['amendment_kind'] ?? null;
-if (!empty($thread['amends_thread_id']) && in_array($action, ['adopt', 'adopt_revised'], true)) {
-    $stmt = $pdo->prepare('SELECT * FROM threads WHERE id = ?');
-    $stmt->execute([(int) $thread['amends_thread_id']]);
-    $target = $stmt->fetch(PDO::FETCH_ASSOC);
-    if (!$target || $target['status'] !== 'passed') {
-        json_response(['detail' => 'The article this proposal amends is no longer current'
-            . ($target && $target['successor_thread_id'] ? ' (changed by #' . (int) $target['successor_thread_id'] . ')' : '')
-            . '. Re-propose it against the current article.'], 409);
-    }
-    if ($kind === 'repeal' && $action === 'adopt_revised') {
-        json_response(['detail' => ['A repeal proposal can only be adopted as proposed, re-proposed, or rejected']], 422);
-    }
-}
-
-$now = now_iso();
-$pdo->beginTransaction();
 try {
-    $new_thread_id = null;
-    switch ($action) {
-        case 'adopt':
-            $pdo->prepare("UPDATE threads SET status = 'passed', synthesis = ?, resolved_at = ? WHERE id = ?")
-                ->execute([$synthesis ?: null, $now, $id]);
-            break;
-        case 'reject':
-            $pdo->prepare("UPDATE threads SET status = 'rejected', synthesis = ?, resolved_at = ? WHERE id = ?")
-                ->execute([$synthesis ?: null, $now, $id]);
-            break;
-        case 'adopt_revised':
-            $pdo->prepare("UPDATE threads SET status = 'passed', adopted_rule = ?, adopted_why = ?, synthesis = ?, resolved_at = ? WHERE id = ?")
-                ->execute([$rule, $why, $synthesis, $now, $id]);
-            break;
-        case 'repropose':
-            // 改正案・廃止案を作り直す場合は、同じ条への改正案として引き継ぐ
-            $pdo->prepare(
-                "INSERT INTO threads (title, category, author_type, author_name, status, proposed_rule, why_required, parent_thread_id, synthesis,
-                                      amends_thread_id, article_id, amendment_kind, sealed_until, created_at)
-                 VALUES (?, ?, ?, ?, 'review', ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-            )->execute([$title, $category !== '' ? $category : $thread['category'], $author_type, $author_name, $rule, $why, $id, $synthesis,
-                        $thread['amends_thread_id'] ?? null, $thread['article_id'] ?? null, $kind, new_seal_until(), $now]);
-            $new_thread_id = (int) $pdo->lastInsertId();
-            $pdo->prepare("UPDATE threads SET status = 'revised', successor_thread_id = ?, synthesis = ?, resolved_at = ? WHERE id = ?")
-                ->execute([$new_thread_id, $synthesis, $now, $id]);
-            break;
-    }
-    if ($based_on !== null) {
-        $pdo->prepare('UPDATE threads SET synthesis_source_id = ? WHERE id = ?')->execute([$based_on, $id]);
-    }
-    // 改正・廃止が成立したら、それまでの版を「改正済み」「廃止」にして、新しい版へリンクする
-    if ($target !== null) {
-        $pdo->prepare('UPDATE threads SET status = ?, successor_thread_id = ?, resolved_at = ? WHERE id = ?')
-            ->execute([$kind === 'repeal' ? 'repealed' : 'amended', $id, $now, (int) $target['id']]);
-    }
-    $pdo->commit();
-} catch (Throwable $e) {
-    $pdo->rollBack();
-    throw $e;
+    json_response(resolve_thread(agora_db(), $id, $action, [
+        'synthesis' => $synthesis, 'rule' => $rule, 'why' => $why, 'title' => $title, 'category' => $category,
+        'author_name' => $author_name, 'author_type' => $author_type, 'based_on' => $based_on,
+    ], $expected, 'owner'));
+} catch (ResolveError $e) {
+    json_response(['detail' => $e->detail], $e->status);
 }
-
-invalidate_page_cache();
-json_response(array_filter([
-    'thread_id'     => $id,
-    'action'        => $action,
-    'status'        => ['adopt' => 'passed', 'adopt_revised' => 'passed', 'repropose' => 'revised', 'reject' => 'rejected'][$action],
-    'new_thread_id' => $new_thread_id,
-], fn($v) => $v !== null));

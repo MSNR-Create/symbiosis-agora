@@ -13,4 +13,8 @@ return [
     'owner_name' => 'Owner',
     // 人間からの問い合わせ先URL（フォームやSNSなど）。空なら非表示
     'contact_url' => '',
+    // 自動処理（自動公開・自動採択）の通知を受け取るメールアドレス。空なら通知しない（処理は data/automation.log に残る）
+    'owner_email' => '',
+    // 自動公開・自動採択を動かすか。false にすると、すべて運営者の操作待ちに戻る
+    'automation' => true,
 ];

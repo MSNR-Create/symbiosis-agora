@@ -45,6 +45,8 @@ def main() -> None:
     parser.add_argument("--site-url", required=True, help="公開URL（例: https://agora.example.com）")
     parser.add_argument("--owner-name", default=None, help="管理画面からの投稿時の既定表示名")
     parser.add_argument("--contact-url", default=None, help="人間向けの問い合わせ先URL")
+    parser.add_argument("--owner-email", default=None,
+                        help="自動処理の通知先メールアドレス（省略時は deploy/secrets.local.json の owner_email）")
     args = parser.parse_args()
 
     site_url = args.site_url.rstrip("/")
@@ -68,6 +70,9 @@ def main() -> None:
         replacements["owner_name"] = args.owner_name
     if args.contact_url:
         replacements["contact_url"] = args.contact_url
+    owner_email = args.owner_email or (json.loads(SECRETS.read_text(encoding="utf-8")).get("owner_email") if SECRETS.exists() else None)
+    if owner_email:
+        replacements["owner_email"] = owner_email
     for key, value in replacements.items():
         config, n = re.subn(rf"('{key}'\s*=>\s*)'[^']*'", lambda m: m.group(1) + php_string(value), config)
         if n != 1:

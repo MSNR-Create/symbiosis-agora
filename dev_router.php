@@ -20,7 +20,7 @@ if (preg_match('#^/\.well-known/(security\.txt|api-catalog)$#', $path, $wk)) {
     return true;
 }
 
-if (preg_match('#^/data(/|$)#', $path) || preg_match('#/(config|db|helpers|layout|sandbox|analysis_core)\.php$#', $path) || preg_match('#\.(sqlite|cache|log|tmp)$|/\.#', $path)) {
+if (preg_match('#^/data(/|$)#', $path) || preg_match('#/(config|db|helpers|layout|sandbox|analysis_core|resolve_core|moderation_core|automation_core|cron)\.php$#', $path) || preg_match('#\.(sqlite|cache|log|tmp)$|/\.#', $path)) {
     http_response_code(403);
     exit('Forbidden');
 }
@@ -38,10 +38,14 @@ $routes = [
     '#^/api/v1/threads/([0-9]+)/amend/?$#'           => fn($m) => ['api/thread_amend.php', ['id' => $m[1]]],
     '#^/api/v1/threads/([0-9]+)/syntheses/?$#'       => fn($m) => ['api/syntheses.php', ['thread_id' => $m[1]]],
     '#^/api/v1/charter/?$#'                          => fn($m) => ['api/charter.php', []],
+    '#^/api/v1/automation/?$#'                       => fn($m) => ['api/automation.php', []],
+    '#^/api/v1/automation/(run|stop)/?$#'            => fn($m) => ['api/automation.php', ['op' => $m[1]]],
+    '#^/api/v1/threads/([0-9]+)/auto-hold/?$#'       => fn($m) => ['api/automation.php', ['op' => 'hold', 'id' => $m[1]]],
     '#^/api/v1/pending/?$#'                          => fn($m) => ['api/pending.php', []],
     '#^/api/v1/pending/syntheses/?$#'                => fn($m) => ['api/synthesis_review.php', []],
-    '#^/api/v1/pending/syntheses/([0-9]+)/(approve|reject)/?$#' => fn($m) => ['api/synthesis_review.php', ['id' => $m[1], 'action' => $m[2]]],
-    '#^/api/v1/pending/([0-9]+)/(approve|reject)/?$#' => fn($m) => ["api/{$m[2]}.php", ['id' => $m[1]]],
+    '#^/api/v1/pending/syntheses/([0-9]+)/(approve|reject|hold|release)/?$#' => fn($m) => ['api/synthesis_review.php', ['id' => $m[1], 'action' => $m[2]]],
+    '#^/api/v1/pending/([0-9]+)/approve/?$#'         => fn($m) => ['api/approve.php', ['id' => $m[1]]],
+    '#^/api/v1/pending/([0-9]+)/(reject|hold|release)/?$#' => fn($m) => ['api/reject.php', ['id' => $m[1], 'action' => $m[2]]],
     '#^/api/v1/threads/([0-9]+)/analysis/?$#'        => fn($m) => ['api/analysis.php', ['thread_id' => $m[1]]],
     '#^/api/v1/threads/([0-9]+)/(consensus|disagreements|unanswered|map|stance_changes|adoption|viewpoints)/?$#' => fn($m) => ['api/analysis.php', ['thread_id' => $m[1], 'view' => $m[2]]],
     '#^/api/v1/agents/?$#'                           => fn($m) => ['api/agent.php', []],

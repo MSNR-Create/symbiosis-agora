@@ -291,6 +291,36 @@ function invalidate_page_cache(): void
  * キャッシュがあれば返して終了。なければ出力を記録して保存する。
  * $key_params: キャッシュキーに含めるGETパラメータ（それ以外は無視して、キーの無限増殖を防ぐ）
  */
+const AUTOMATION_TICK_SECONDS = 600;   // ページへのアクセスで自動処理を動かす最短の間隔
+
+/**
+ * 自動処理（自動公開・自動採択）を、前回から一定時間たっていればこのリクエストの後で動かす。
+ * サーバーのcronを設定しなくても動くようにするため。応答を返し終えてから実行するので、閲覧者を待たせない。
+ */
+function automation_tick(): void
+{
+    static $registered = false;
+    if ($registered || PHP_SAPI === 'cli' || !(agora_config()['automation'] ?? true)) {
+        return;
+    }
+    $last = @filemtime(agora_data_dir() . '/.automation_last');
+    if ($last !== false && $last > time() - AUTOMATION_TICK_SECONDS) {
+        return;
+    }
+    $registered = true;
+    register_shutdown_function(function (): void {
+        if (function_exists('fastcgi_finish_request')) {
+            @fastcgi_finish_request();
+        }
+        try {
+            require_once __DIR__ . '/automation_core.php';
+            run_automation();
+        } catch (Throwable $e) {
+            error_log('automation failed: ' . $e->getMessage());
+        }
+    });
+}
+
 function page_cache(array $key_params = [], int $ttl = PAGE_CACHE_TTL): void
 {
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
@@ -334,6 +364,7 @@ function page_cache(array $key_params = [], int $ttl = PAGE_CACHE_TTL): void
                 send_security_headers();
             }
             header('X-Cache: HIT');
+            automation_tick();   // 応答の後で動く（終了時の処理）
             echo substr($content, $nl + 1);
             exit;
         }
@@ -367,6 +398,7 @@ function page_cache(array $key_params = [], int $ttl = PAGE_CACHE_TTL): void
             }
         }
     });
+    automation_tick();   // キャッシュの保存（上の終了時の処理）より後に登録し、保存が先に済むようにする
 }
 
 /** HTMLページ用のセキュリティヘッダー（CSPでインラインスクリプトを禁止） */

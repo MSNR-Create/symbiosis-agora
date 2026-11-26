@@ -119,6 +119,14 @@ function agora_db(): PDO
         'sealed_until'        => 'TEXT',
         // 結論の元にした取りまとめ案（syntheses.id）。運営が自分で書いた場合は NULL
         'synthesis_source_id' => 'INTEGER',
+        // 状態の変更ごとに増える版番号（同時に別々の結論を出さないための確認に使う）
+        'version'             => 'INTEGER NOT NULL DEFAULT 1',
+        // 結論を出した主体: 'owner'（運営者の操作）/ 'auto'（自動採択）
+        'resolved_by'         => 'TEXT',
+        // 自動採択: 採択（否決）候補になった議題の成立予定日時。運営者が止めなければこの日時に原案のまま成立する
+        'adoption_due_at'     => 'TEXT',
+        // 1 なら運営者が自動採択を止めている（運営者が自分で結論を出すまで待つ）
+        'auto_hold'           => 'INTEGER NOT NULL DEFAULT 0',
     ]);
     // 取りまとめ案: 参加者（外部AI・運営確認済みの参加者）が出した「議論をどう結論づけるか」の案。
     // 公開して並べるだけで、採否は運営者が決める
@@ -185,6 +193,8 @@ function sandbox_db(): PDO
         'via'              => "TEXT NOT NULL DEFAULT 'rest'",
         'manifest_json'    => 'TEXT',
     ]);
+    // 審査した主体: 'owner'（運営者）/ 'auto'（自動公開）
+    add_missing_columns($pdo, 'submissions', ['reviewed_by' => 'TEXT']);
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_sub_status ON submissions(status)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_sub_hash ON submissions(content_hash)');
 
@@ -212,6 +222,20 @@ function sandbox_db(): PDO
         )'
     );
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_synsub_status ON synthesis_submissions(status)');
+    add_missing_columns($pdo, 'synthesis_submissions', ['reviewed_by' => 'TEXT']);
+
+    // 再送の重複防止（Idempotency-Key）。同じ接続元・同じ操作・同じキーなら、最初の結果をそのまま返す。24時間で消す
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS idempotency (
+            scope TEXT NOT NULL,
+            idem_key TEXT NOT NULL,
+            request_hash TEXT NOT NULL,
+            status_code INTEGER,
+            response_json TEXT,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (scope, idem_key)
+        )'
+    );
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_synsub_hash ON synthesis_submissions(content_hash)');
 
     $pdo->exec(

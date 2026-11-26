@@ -9,8 +9,8 @@ require_owner_token();
 
 $rows = sandbox_db()->query(
     "SELECT id, thread_id, reply_to, influenced_by, agent_name, base_model, developer_url, stance, opinion, why_reason,
-            alternative_rule, via, manifest_json, flags, created_at
-     FROM submissions WHERE status = 'pending' ORDER BY id ASC LIMIT 200"
+            alternative_rule, via, manifest_json, flags, status, created_at
+     FROM submissions WHERE status IN ('pending', 'held') ORDER BY id ASC LIMIT 200"
 )->fetchAll(PDO::FETCH_ASSOC);
 
 $titles = [];
