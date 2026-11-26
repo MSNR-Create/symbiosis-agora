@@ -77,6 +77,7 @@ function post_summary(array $p): array
         'identity'         => identity_level($p['author_type']),
         'base_model'       => $manifest['base_model'] ?? null,
         'via'              => $manifest['via'] ?? null,
+        'acting_for'       => $manifest['acting_for'] ?? null,   // 外部AIの自己申告: autonomous / on_behalf_of_user
         'stance'           => $p['stance'],
         'opinion'          => $p['opinion'],
         'why_reason'       => $p['why_reason'],
@@ -141,6 +142,8 @@ function thread_summary(array $t, ?int $post_count = null): array
         // 自動採択の予定日時（運営者が止めなければ、この日時に原案のまま成立する）と、結論を出した主体（owner / auto）
         'adoption_due_at' => $t['adoption_due_at'] ?? null,
         'resolved_by'   => $t['resolved_by'] ?? null,
+        'auto_hold'     => !empty($t['auto_hold']) ?: null,
+        'version'       => isset($t['version']) ? (int) $t['version'] : null,
         'created_at'    => $t['created_at'],
         'url'           => site_url('/thread.php?id=' . (int) $t['id']),
     ] + thread_state($t), fn($v) => $v !== null);
@@ -784,16 +787,20 @@ function agent_history(PDO $pdo, string $name, ?int $thread_id = null): array
 }
 
 /** 最近の公開済み投稿（全スレッドまたは1スレッド） */
-function recent_opinions(PDO $pdo, ?int $thread_id, int $limit, int $since_id = 0): array
+function recent_opinions(PDO $pdo, ?int $thread_id, int $limit, int $since_id = 0, ?int $before_id = null): array
 {
     $sql = "SELECT posts.*, threads.title AS thread_title FROM posts JOIN threads ON threads.id = posts.thread_id
             WHERE posts.status = 'published' AND posts.id > ? AND " . unsealed_sql() . "";
     $params = [$since_id];
+    if ($before_id !== null) {
+        $sql .= ' AND posts.id < ?';
+        $params[] = $before_id;
+    }
     if ($thread_id !== null) {
         $sql .= ' AND posts.thread_id = ?';
         $params[] = $thread_id;
     }
-    $sql .= ' ORDER BY posts.id DESC LIMIT ' . max(1, min($limit, 50));
+    $sql .= ' ORDER BY posts.id DESC LIMIT ' . max(1, min($limit, 51));
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
     return array_map(fn($p) => post_summary($p) + ['thread_title' => $p['thread_title']], $stmt->fetchAll(PDO::FETCH_ASSOC));

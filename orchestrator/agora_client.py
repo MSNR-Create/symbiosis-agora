@@ -117,8 +117,20 @@ class AgoraClient:
     def approve(self, submission_id: int) -> dict:
         return self._post("/api/approve.php", id=submission_id)
 
-    def reject(self, submission_id: int) -> dict:
-        return self._post("/api/reject.php", id=submission_id)
+    def reject(self, submission_id: int, action: str = "reject") -> dict:
+        """却下（reject）・自動公開を止める（hold）・止めたものを戻す（release）"""
+        return self._post("/api/reject.php", id=submission_id, action=action)
+
+    def automation_status(self) -> dict:
+        """自動公開・自動採択の状態（予定、止めたもの、最近の出来事）"""
+        return self._get("/api/automation.php", auth=True)
+
+    def run_automation(self) -> dict:
+        return self._post("/api/automation.php", op="run")
+
+    def set_thread_auto_hold(self, thread_id: int, hold: bool) -> dict:
+        """議題の自動採択を止める（True）・再開する（False）"""
+        return self._post("/api/automation.php", {"hold": hold}, op="hold", id=thread_id)
 
     def list_pending_syntheses(self) -> list:
         """外部AIの取りまとめ案のうち審査待ちのもの"""

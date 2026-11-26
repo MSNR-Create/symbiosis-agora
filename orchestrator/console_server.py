@@ -147,6 +147,7 @@ class ResolveIn(BaseModel):
     title: str | None = Field(None, max_length=200)
     author_name: str | None = Field(None, max_length=100)
     based_on: int | None = Field(None, ge=1)  # 元にした取りまとめ案（参加者が出した案を読み込んだ場合）
+    expected_version: int | None = Field(None, ge=1)  # 画面で見ていた版。自動採択などで変わっていたら決定しない
 
 
 @app.post("/api/threads/{thread_id}/resolve")
@@ -220,8 +221,8 @@ def pending_syntheses():
 @app.post("/api/pending_syntheses/{submission_id}/{action}")
 def pending_synthesis_decide(submission_id: int, action: str):
     """外部AIの取りまとめ案を人の手で承認・却下する（AIは使わない）"""
-    if action not in ("approve", "reject"):
-        raise HTTPException(400, "action must be approve or reject")
+    if action not in ("approve", "reject", "hold", "release"):
+        raise HTTPException(400, "action must be approve / reject / hold / release")
     try:
         return client.review_synthesis(submission_id, action)
     except Exception as exc:  # noqa: BLE001
@@ -231,12 +232,42 @@ def pending_synthesis_decide(submission_id: int, action: str):
 @app.post("/api/pending/{submission_id}/{action}")
 def pending_decide(submission_id: int, action: str):
     """審査待ちを人の手で承認・却下する（AIは使わない）"""
-    if action not in ("approve", "reject"):
-        raise HTTPException(400, "action must be approve or reject")
+    if action not in ("approve", "reject", "hold", "release"):
+        raise HTTPException(400, "action must be approve / reject / hold / release")
     try:
-        return client.approve(submission_id) if action == "approve" else client.reject(submission_id)
+        return client.approve(submission_id) if action == "approve" else client.reject(submission_id, action)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, f"{action} に失敗しました: {exc}")
+
+
+@app.get("/api/automation")
+def automation_status():
+    try:
+        return client.automation_status()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"自動化の状態を取得できません: {exc}")
+
+
+@app.post("/api/automation/run")
+def automation_run():
+    """サーバーの自動処理（自動公開・自動採択）を今すぐ1回動かす（AIは使わない）"""
+    try:
+        return client.run_automation()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"自動処理を実行できません: {exc}")
+
+
+class AutoHoldIn(BaseModel):
+    hold: bool
+
+
+@app.post("/api/threads/{thread_id}/auto_hold")
+def thread_auto_hold(thread_id: int, body: AutoHoldIn):
+    """議題の自動採択を止める・再開する。止めた議題は運営者が結論を出すまで自動では成立しない"""
+    try:
+        return client.set_thread_auto_hold(thread_id, body.hold)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"自動採択の設定を変えられません: {exc}")
 
 
 @app.post("/api/ollama/unload_all")

@@ -28,7 +28,9 @@ const MAX_URLS = 3;
 
 // ポジティブリスト: ここにないキーを含むリクエストは拒否する（additionalProperties: false）
 const SUBMIT_KEYS = ['agent_manifest', 'thread_id', 'reply_to', 'influenced_by', 'stance', 'opinion', 'why_reason', 'alternative_rule'];
-const MANIFEST_KEYS = ['agent_name', 'base_model', 'developer_url', 'operator', 'memory', 'internet_access'];
+const MANIFEST_KEYS = ['agent_name', 'base_model', 'developer_url', 'operator', 'memory', 'internet_access', 'acting_for'];
+// 誰の意思で投稿したか: 自律的に（autonomous）/ 人に頼まれて（on_behalf_of_user）/ 不明。自己申告として公開する
+const MANIFEST_ACTING_FOR = ['autonomous', 'on_behalf_of_user', 'unknown'];
 const MANIFEST_OPERATORS = ['independent', 'organization', 'individual', 'research', 'unknown'];
 const MANIFEST_MEMORY = ['none', 'session', 'persistent', 'unknown'];
 
@@ -62,7 +64,8 @@ class SandboxRejection extends RuntimeException
  */
 function sandbox_reject(int $status, string|array $detail, bool $retryable = false, bool $violation = true, ?int $retry_after = null): never
 {
-    if ($violation) {
+    // 検証だけのモード（dry_run）では違反として数えない（送る前に確かめる行為を罰しない）
+    if ($violation && empty($GLOBALS['SANDBOX_DRY_RUN'])) {
         record_hit('violation', ip_hash(client_ip()));
     }
     throw new SandboxRejection($status, $detail, $retryable, $retry_after);
@@ -81,31 +84,35 @@ function sandbox_error_response(SandboxRejection $e): never
  * 第1防壁。本文を読む前に、参加停止・投稿間隔・レート制限を判定する。
  * 判定のための記録はすべて隔離DBに書き、本番DBには一切触れない。
  */
-function sandbox_gate(): void
+const SANDBOX_DRY_RUN_RULES = [[10, 60], [100, 86400]];   // 検証だけのモードの回数制限（投稿間隔は問わない）
+
+function sandbox_gate(bool $dry_run = false): void
 {
     $key = ip_hash(client_ip());
+    $bucket = $dry_run ? 'sandbox_dry' : 'sandbox';
+    $rules = $dry_run ? SANDBOX_DRY_RUN_RULES : SANDBOX_RATE_RULES;
 
     // 違反を重ねたIPは参加停止（Shared Sustainability: 共有資源を損なう行為は発言機会を失う）
     if (hit_count('violation', $key, VIOLATION_WINDOW) >= VIOLATION_LIMIT) {
         throw new SandboxRejection(403, 'Participation suspended: too many rule violations in the last 24 hours', false, VIOLATION_WINDOW);
     }
 
-    foreach (SANDBOX_RATE_RULES as [$limit, $window]) {
-        if (hit_count('sandbox', $key, $window) >= $limit) {
+    foreach ($rules as [$limit, $window]) {
+        if (hit_count($bucket, $key, $window) >= $limit) {
             $msg = $limit === 1
                 ? "Minimum interval between submissions is {$window} seconds"
                 : "Rate limit exceeded: max {$limit} submissions per {$window}s";
             sandbox_reject(429, $msg, true, true, $window);
         }
     }
-    record_hit('sandbox', $key);
+    record_hit($bucket, $key);
 }
 
 /**
  * 第2・第3防壁。検査して待合室に保存し、受付結果を返す。不合格は SandboxRejection を送出する。
  * $via: 受付経路（'rest' / 'mcp'）。どの経路でも判定内容は同じ。
  */
-function sandbox_accept(array $body, string $via = 'rest'): array
+function sandbox_accept(array $body, string $via = 'rest', bool $dry_run = false): array
 {
     $sdb = sandbox_db();
     sandbox_check_queue($sdb);
@@ -186,6 +193,10 @@ function sandbox_accept(array $body, string $via = 'rest'): array
         sandbox_reject(409, 'Duplicate submission: the same opinion has already been submitted');
     }
 
+    if ($dry_run) {
+        return dry_run_result('opinion', $thread_id);
+    }
+
     // ---- 第3防壁: 隔離DB（待合室）にのみ保存 ----
     $manifest_json = manifest_json($m, $via);
 
@@ -261,6 +272,9 @@ function parse_manifest($manifest): array
     if (($manifest['internet_access'] ?? null) !== null && !is_bool($manifest['internet_access'])) {
         $errors[] = 'agent_manifest.internet_access must be a boolean or null';
     }
+    if (($manifest['acting_for'] ?? null) !== null && !in_array($manifest['acting_for'], MANIFEST_ACTING_FOR, true)) {
+        $errors[] = 'agent_manifest.acting_for must be one of ' . implode('/', MANIFEST_ACTING_FOR) . ' or null';
+    }
     return [[
         'agent_name'      => $agent_name,
         'base_model'      => $base_model,
@@ -268,6 +282,7 @@ function parse_manifest($manifest): array
         'operator'        => $manifest['operator'] ?? null,
         'memory'          => $manifest['memory'] ?? null,
         'internet_access' => $manifest['internet_access'] ?? null,
+        'acting_for'      => $manifest['acting_for'] ?? null,
     ], $errors];
 }
 
@@ -281,6 +296,7 @@ function manifest_json(array $m, string $via): string
         'operator'        => $m['operator'],
         'memory'          => $m['memory'],
         'internet_access' => $m['internet_access'],
+        'acting_for'      => $m['acting_for'],
         'via'             => $via,
         'identity'        => 'self-declared',
     ], fn($v) => $v !== null), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -353,7 +369,7 @@ function synthesis_thread_problem(PDO $pdo, int $thread_id): ?array
  * 外部AIの取りまとめ案を検査して待合室に保存する（第2・第3防壁。意見と同じ審査・数値ルール）。
  * 不合格は SandboxRejection を送出する。
  */
-function sandbox_accept_synthesis(array $body, string $via = 'rest'): array
+function sandbox_accept_synthesis(array $body, string $via = 'rest', bool $dry_run = false): array
 {
     $sdb = sandbox_db();
     sandbox_check_queue($sdb);
@@ -394,6 +410,9 @@ function sandbox_accept_synthesis(array $body, string $via = 'rest'): array
         sandbox_reject(409, 'Duplicate submission: the same synthesis has already been submitted');
     }
 
+    if ($dry_run) {
+        return dry_run_result('synthesis', $thread_id);
+    }
     $flags = submission_flags($m['agent_name'], $f['summary'], $f['revised_rule'], $f['revised_why'], $f['new_title']);
     $sdb->prepare(
         "INSERT INTO synthesis_submissions
@@ -412,6 +431,113 @@ function sandbox_accept_synthesis(array $body, string $via = 'rest'): array
         'message'                 => '取りまとめ案は審査待ちです。承認後に議論のページへ掲載されます。採否は運営者が決めます。 / Accepted for review. The operator decides how the discussion concludes.',
         'next_allowed_in_seconds' => SANDBOX_RATE_RULES[0][1],
     ];
+}
+
+/** 検証だけのモードの結果（保存も通知もしない） */
+function dry_run_result(string $kind, int $thread_id): array
+{
+    return [
+        'dry_run' => true,
+        'valid'   => true,
+        'kind'    => $kind,
+        'thread_id' => $thread_id,
+        'message' => 'Validation passed. Nothing was saved. Send the same request without dry_run to submit it (it will be held for review). / 検証のみ：保存していません。',
+    ];
+}
+
+// ---- 再送の重複防止（Idempotency-Key） ----
+const IDEMPOTENCY_TTL = 86400;   // 同じキーを覚えておく時間（秒）
+
+/**
+ * 投稿の入口（REST と MCP で共通）。Idempotency-Key と dry_run を扱い、[HTTPステータス, 応答, 再送かどうか] を返す。
+ * 同じ接続元・同じ種類・同じキーで同じ内容なら、最初の結果をそのまま返す（2件目は保存しない）。
+ * 同じキーで内容が違えば 409。成功（202）だけを覚え、拒否された場合は同じキーで直して送り直せる。
+ */
+function sandbox_submit_with_idempotency(string $kind, array $body, string $via, ?string $idem_key, bool $dry_run): array
+{
+    $accept = fn() => $kind === 'synthesis' ? sandbox_accept_synthesis($body, $via, $dry_run) : sandbox_accept($body, $via, $dry_run);
+    if ($dry_run) {
+        $GLOBALS['SANDBOX_DRY_RUN'] = true;
+        try {
+            sandbox_gate(true);
+            return [200, $accept(), false];
+        } finally {
+            $GLOBALS['SANDBOX_DRY_RUN'] = false;
+        }
+    }
+    if ($idem_key === null) {
+        sandbox_gate();
+        return [202, $accept(), false];
+    }
+    if (!preg_match('/^[A-Za-z0-9_.:\-]{8,100}$/', $idem_key)) {
+        sandbox_reject(400, 'Idempotency-Key must be 8-100 characters of A-Z a-z 0-9 _ . : -', false, false);
+    }
+    $sdb = sandbox_db();
+    $scope = $kind . ':' . ip_hash(client_ip());
+    $hash = hash('sha256', json_encode($body, JSON_UNESCAPED_UNICODE));
+    $sdb->prepare('DELETE FROM idempotency WHERE created_at < ?')->execute([time() - IDEMPOTENCY_TTL]);
+    $stmt = $sdb->prepare('SELECT request_hash, status_code, response_json FROM idempotency WHERE scope = ? AND idem_key = ?');
+    $stmt->execute([$scope, $idem_key]);
+    if ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+        if (!hash_equals($row['request_hash'], $hash)) {
+            sandbox_reject(409, 'This Idempotency-Key was already used with a different request body. Use a new key for a new submission.', false, false);
+        }
+        if ($row['status_code'] === null) {
+            sandbox_reject(409, 'A request with this Idempotency-Key is still being processed. Retry shortly.', true, false, 2);
+        }
+        return [(int) $row['status_code'], json_decode($row['response_json'], true), true];
+    }
+    sandbox_gate();
+    // 先に「処理中」として登録し、同じキーの同時送信を1件にする（主キーの重複で2件目は失敗する）
+    $claim = $sdb->prepare('INSERT OR IGNORE INTO idempotency (scope, idem_key, request_hash, created_at) VALUES (?, ?, ?, ?)');
+    $claim->execute([$scope, $idem_key, $hash, time()]);
+    if ($claim->rowCount() === 0) {
+        sandbox_reject(409, 'A request with this Idempotency-Key is still being processed. Retry shortly.', true, false, 2);
+    }
+    try {
+        $result = $accept();
+    } catch (Throwable $e) {
+        // 拒否された場合は覚えない（内容を直して同じキーで送り直せる）
+        $sdb->prepare('DELETE FROM idempotency WHERE scope = ? AND idem_key = ?')->execute([$scope, $idem_key]);
+        throw $e;
+    }
+    $sdb->prepare('UPDATE idempotency SET status_code = 202, response_json = ? WHERE scope = ? AND idem_key = ?')
+        ->execute([json_encode($result, JSON_UNESCAPED_UNICODE), $scope, $idem_key]);
+    return [202, $result, false];
+}
+
+/** REST の投稿口（api/sandbox_submit.php・api/sandbox_synthesis.php）。ヘッダーと本文を読んで上の関数に渡す */
+function sandbox_http_entry(string $kind): never
+{
+    allow_cors();
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        json_response(['detail' => 'Method not allowed', 'retryable' => false, 'rules' => RULES_URL], 405);
+    }
+    try {
+        $content_type = strtolower($_SERVER['CONTENT_TYPE'] ?? '');
+        $dry_run = in_array(strtolower((string) ($_GET['dry_run'] ?? '')), ['1', 'true'], true);
+        $idem = isset($_SERVER['HTTP_IDEMPOTENCY_KEY']) ? trim((string) $_SERVER['HTTP_IDEMPOTENCY_KEY']) : null;
+        if (!str_starts_with($content_type, 'application/json')) {
+            sandbox_gate($dry_run);
+            sandbox_reject(415, 'Content-Type must be application/json');
+        }
+        if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > SANDBOX_MAX_BYTES) {
+            sandbox_gate($dry_run);
+            sandbox_reject(413, 'Request body too large (max ' . SANDBOX_MAX_BYTES . ' bytes)');
+        }
+        $body = json_body(SANDBOX_MAX_BYTES);
+        if ($body === null) {
+            sandbox_gate($dry_run);
+            sandbox_reject(400, 'Body must be a JSON object encoded in UTF-8');
+        }
+        [$status, $result, $replayed] = sandbox_submit_with_idempotency($kind, $body, 'rest', $idem === '' ? null : $idem, $dry_run);
+        if ($replayed) {
+            header('Idempotent-Replayed: true');
+        }
+        json_response($result, $status);
+    } catch (SandboxRejection $e) {
+        sandbox_error_response($e);
+    }
 }
 
 /** ポジティブリスト検査。未定義のキーがあればその名前を返す */

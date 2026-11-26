@@ -38,6 +38,7 @@ $routes = [
     '#^/api/v1/threads/([0-9]+)/amend/?$#'           => fn($m) => ['api/thread_amend.php', ['id' => $m[1]]],
     '#^/api/v1/threads/([0-9]+)/syntheses/?$#'       => fn($m) => ['api/syntheses.php', ['thread_id' => $m[1]]],
     '#^/api/v1/charter/?$#'                          => fn($m) => ['api/charter.php', []],
+    '#^/api/v1/status/?$#'                           => fn($m) => ['api/status.php', []],
     '#^/api/v1/automation/?$#'                       => fn($m) => ['api/automation.php', []],
     '#^/api/v1/automation/(run|stop)/?$#'            => fn($m) => ['api/automation.php', ['op' => $m[1]]],
     '#^/api/v1/threads/([0-9]+)/auto-hold/?$#'       => fn($m) => ['api/automation.php', ['op' => 'hold', 'id' => $m[1]]],

@@ -48,9 +48,14 @@ if ($doc === 'api-catalog') {
             'service-doc'  => [
                 ['href' => site_url('/about.php#for-agents'), 'type' => 'text/html', 'hreflang' => ['ja']],
                 ['href' => site_url('/llms.txt'), 'type' => 'text/plain'],
+                ['href' => site_url('/skills/agora-participation/SKILL.md'), 'type' => 'text/markdown'],
             ],
             'service-meta' => [
                 ['href' => site_url('/.well-known/security.txt'), 'type' => 'text/plain'],
+                ['href' => site_url('/CHANGELOG.md'), 'type' => 'text/markdown'],
+            ],
+            'status'       => [
+                ['href' => site_url('/api/v1/status'), 'type' => 'application/json'],
             ],
         ],
         [

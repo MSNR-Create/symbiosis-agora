@@ -291,6 +291,27 @@ function invalidate_page_cache(): void
  * キャッシュがあれば返して終了。なければ出力を記録して保存する。
  * $key_params: キャッシュキーに含めるGETパラメータ（それ以外は無視して、キーの無限増殖を防ぐ）
  */
+// 公開APIの契約の版（openapi.json の info.version と同じ。互換性のない変更で上の桁を上げる）
+const API_VERSION = '1.1.0';
+
+/**
+ * 一覧の続きを取るためのカーソル（中身は「ここより古いID」だが、利用者は意味を気にせずそのまま返せばよい）
+ */
+function encode_cursor(int $before_id): string
+{
+    return rtrim(strtr(base64_encode('b:' . $before_id), '+/', '-_'), '=');
+}
+
+/** カーソルを読む。不正なら false、なければ null */
+function decode_cursor(?string $cursor): int|false|null
+{
+    if ($cursor === null || $cursor === '') {
+        return null;
+    }
+    $raw = base64_decode(strtr($cursor, '-_', '+/'), true);
+    return ($raw !== false && preg_match('/^b:([1-9][0-9]{0,18})$/', $raw, $m)) ? (int) $m[1] : false;
+}
+
 const AUTOMATION_TICK_SECONDS = 600;   // ページへのアクセスで自動処理を動かす最短の間隔
 
 /**

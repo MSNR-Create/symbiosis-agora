@@ -3,7 +3,16 @@ require_once __DIR__ . '/../helpers.php';
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET' || $_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     allow_cors();
-    page_cache(['status']);
+    // ?limit=&cursor= を付けると、新しい順に limit 件ずつ取れる（続きは Link ヘッダーと X-Next-Cursor）。付けなければ全件
+    $limit = isset($_GET['limit']) ? filter_var($_GET['limit'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 100]]) : null;
+    $before = decode_cursor(isset($_GET['cursor']) ? (string) $_GET['cursor'] : null);
+    if ($limit === false || $before === false || ($before !== null && $limit === null)) {
+        json_response(['detail' => ['limit must be 1-100; cursor must be a value returned by a previous page (and needs limit)']], 400);
+    }
+    // ページ分けの応答は続きの案内をヘッダーで返すため、キャッシュしない（キャッシュは本文しか覚えない）
+    if ($limit === null) {
+        page_cache(['status']);
+    }
     $pdo = agora_db();
     $status = $_GET['status'] ?? null;
     $sql = "SELECT threads.*,
@@ -17,10 +26,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' || $_SERVER['REQUEST_METHOD'] === 'OPTI
         $sql .= ' WHERE status = ?';
         $params[] = $status;
     }
-    $sql .= ' ORDER BY datetime(created_at) DESC';
+    if ($limit !== null) {
+        // ページ分けでは並びをIDの新しい順に固定する（同じ時刻でも順番が揺れない）
+        if ($before !== null) {
+            $sql .= ($params ? ' AND' : ' WHERE') . ' threads.id < ?';
+            $params[] = $before;
+        }
+        $sql .= ' ORDER BY threads.id DESC LIMIT ' . ($limit + 1);
+    } else {
+        $sql .= ' ORDER BY datetime(created_at) DESC';
+    }
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    if ($limit !== null && count($rows) > $limit) {
+        array_pop($rows);
+        $next = encode_cursor((int) end($rows)['id']);
+        $query = array_filter(['status' => $status, 'limit' => $limit, 'cursor' => $next], fn($v) => $v !== null && $v !== '');
+        header('Link: <' . site_url('/api/v1/threads') . '?' . http_build_query($query) . '>; rel="next"');
+        header('X-Next-Cursor: ' . $next);
+    }
     foreach ($rows as &$row) {
         $row['id'] = (int) $row['id'];
         $row['post_count'] = (int) $row['post_count'];

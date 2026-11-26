@@ -107,8 +107,12 @@
           <p class="hint" id="adopt-criteria"></p>
           <button type="button" class="link" id="btn-reload-adopt">再読込</button>
         </div>
+        <div class="row between">
+          <p class="hint" id="automation-status"></p>
+          <button type="button" class="link" id="btn-run-automation" title="サーバーの自動処理（自動公開・自動採択）を今すぐ1回動かします。AIは使いません">今すぐ自動処理を実行</button>
+        </div>
         <ol id="adopt-list" class="pending-list"></ol>
-        <p class="hint">候補は基準による自動判定です。採択・否決はあなたが決めます（AIは使いません）。採択したルールは憲章に条文として載ります。</p>
+        <p class="hint">候補は基準による自動判定です。候補になると3日後に原案のまま自動で成立します（AIは使いません）。止めたい議題は「自動採択を止める」を押すか、先に結論を出してください。採択したルールは憲章に条文として載ります。</p>
         <h3 class="subhead">現行の条文（改正・廃止）</h3>
         <p class="hint">採択後の条文にも意見が集まります。改めるべきときは改正案・廃止案を立て、通常の議論と採択を経て成立させます。</p>
         <ol id="charter-list" class="pending-list"></ol>
@@ -142,6 +146,6 @@
     </section>
   </main>
 
-  <script src="/static/console.js?v=3" defer></script>
+  <script src="/static/console.js?v=4" defer></script>
 </body>
 </html>

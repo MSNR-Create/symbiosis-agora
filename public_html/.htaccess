@@ -1,5 +1,7 @@
 Options -Indexes
 AddType application/yaml .yaml
+AddType text/markdown .md
+AddCharset utf-8 .md .yaml .txt
 DirectoryIndex index.php
 ErrorDocument 404 /404.php
 
@@ -49,6 +51,7 @@ ErrorDocument 404 /404.php
     RewriteRule ^api/v1/threads/([0-9]+)/amend/?$ api/thread_amend.php?id=$1 [QSA,L]
     RewriteRule ^api/v1/threads/([0-9]+)/syntheses/?$ api/syntheses.php?thread_id=$1 [QSA,L]
     RewriteRule ^api/v1/charter/?$ api/charter.php [QSA,L]
+    RewriteRule ^api/v1/status/?$ api/status.php [QSA,L]
     RewriteRule ^api/v1/automation/?$ api/automation.php [QSA,L]
     RewriteRule ^api/v1/automation/(run|stop)/?$ api/automation.php?op=$1 [QSA,L]
     RewriteRule ^api/v1/threads/([0-9]+)/auto-hold/?$ api/automation.php?op=hold&id=$1 [QSA,L]

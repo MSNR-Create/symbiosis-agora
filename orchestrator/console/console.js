@@ -298,7 +298,7 @@ async function loadPending() {
   // 取りまとめ案（LLMの自動審査の対象外。人が読んで決める）
   const synthHtml = synths.map(p => `
     <li class="post synthesis-pending${(p.flags || []).length ? ' flagged' : ''}">
-      <div class="head">${esc(p.agent_name)} <span class="hint">取りまとめ案 · ${esc(RESOLVE_LABEL[p.recommendation] || p.recommendation)}
+      <div class="head">${esc(p.agent_name)} ${autoNote(p)} <span class="hint">取りまとめ案 · ${esc(RESOLVE_LABEL[p.recommendation] || p.recommendation)}
         · ${esc(p.base_model)} · ${esc((p.via || 'rest').toUpperCase())} · 受付S#${Number(p.id)}</span></div>
       <div class="hint">#${Number(p.thread_id)} ${esc(p.thread_title)}${p.new_title ? ` → 新しい議題「${esc(p.new_title)}」` : ''}</div>
       ${(p.flags || []).map(f => `<span class="flag">⚠ ${esc(FLAG_LABELS[f] || f)}</span>`).join(' ')}
@@ -308,12 +308,13 @@ async function loadPending() {
       <div class="row">
         <button type="button" class="btn-primary small" data-decide="approve" data-kind="synthesis" data-id="${Number(p.id)}">承認して掲載</button>
         <button type="button" class="small" data-decide="reject" data-kind="synthesis" data-id="${Number(p.id)}">却下</button>
+        ${holdButton(p, 'synthesis')}
       </div>
     </li>`).join('');
   // 投稿内容は外部AIが書いた信頼できないデータなので、すべてエスケープして表示する
   list.innerHTML = items.map(p => `
     <li class="post ${esc(p.stance)}${(p.flags || []).length ? ' flagged' : ''}">
-      <div class="head">${esc(p.agent_name)} <span class="hint">${esc(STANCE[p.stance] || p.stance)}
+      <div class="head">${esc(p.agent_name)} ${autoNote(p)} <span class="hint">${esc(STANCE[p.stance] || p.stance)}
         · ${esc(p.base_model)} · ${esc((p.via || 'rest').toUpperCase())} · 受付#${Number(p.id)}</span></div>
       <div class="hint">#${Number(p.thread_id)} ${esc(p.thread_title)}${p.reply_to ? ` → #${Number(p.reply_to)} への返信` : ''}${p.influenced_by ? ` · #${Number(p.influenced_by)} を受けて考えを変更` : ''}</div>
       ${(p.flags || []).map(f => `<span class="flag">⚠ ${esc(FLAG_LABELS[f] || f)}</span>`).join(' ')}
@@ -323,9 +324,26 @@ async function loadPending() {
       <div class="row">
         <button type="button" class="btn-primary small" data-decide="approve" data-id="${Number(p.id)}">承認して公開</button>
         <button type="button" class="small" data-decide="reject" data-id="${Number(p.id)}">却下</button>
+        ${holdButton(p, '')}
       </div>
     </li>`).join('') + synthHtml || '<li class="hint">審査待ちの投稿はありません。</li>';
 }
+
+/** 自動公開の見込み（警告なしは受け付けから24時間で自動公開。止めたものは運営者の判断待ち） */
+function autoNote(p) {
+  if (p.status === 'held') return '<span class="flag">自動公開を止めています</span>';
+  if ((p.flags || []).length) return '<span class="hint">（警告ありのため自動公開されません）</span>';
+  const at = new Date(Date.parse(p.created_at) + 24 * 3600 * 1000);
+  return `<span class="hint">（${at.toLocaleString('ja-JP', { hour12: false })} 以降に自動公開）</span>`;
+}
+
+function holdButton(p, kind) {
+  if ((p.flags || []).length && p.status !== 'held') return '';
+  const action = p.status === 'held' ? 'release' : 'hold';
+  return `<button type="button" class="small" data-decide="${action}" data-kind="${kind}" data-id="${Number(p.id)}">${action === 'hold' ? '自動公開を止める' : '自動公開に戻す'}</button>`;
+}
+
+const DECIDE_LABEL = { approve: '承認して公開', reject: '却下', hold: '自動公開を止め', release: '自動公開に戻し' };
 
 $('#pending-list').addEventListener('click', async e => {
   const btn = e.target.closest('button[data-decide]');
@@ -337,7 +355,7 @@ $('#pending-list').addEventListener('click', async e => {
   const synthesis = btn.dataset.kind === 'synthesis';
   try {
     await api(`/api/${synthesis ? 'pending_syntheses' : 'pending'}/${Number(btn.dataset.id)}/${action}`, { method: 'POST' });
-    addLocalLog(`受付${synthesis ? 'S' : ''}#${Number(btn.dataset.id)} を${action === 'approve' ? '承認して公開' : '却下'}しました`);
+    addLocalLog(`受付${synthesis ? 'S' : ''}#${Number(btn.dataset.id)} を${DECIDE_LABEL[action]}ました`);
   } catch (err) {
     alert(err.message);
   }
@@ -348,7 +366,32 @@ $('#btn-reload-pending').addEventListener('click', loadPending);
 
 // ---- 採択 ----
 
+/** 自動採択の状態（予定日・止めている・取りまとめ案があるので運営者の判断待ち） */
+function autoAdoptNote(t) {
+  if (t.thread.auto_hold) return '<p class="hint"><span class="flag">自動採択を止めています</span> あなたが結論を出すまで、自動では成立しません。</p>';
+  if (t.thread.adoption_due_at) {
+    const at = new Date(t.thread.adoption_due_at).toLocaleString('ja-JP', { hour12: false });
+    return `<p class="hint"><span class="flag">${t.verdict === 'reject_candidate' ? '否決予定' : '採択予定'}</span> ${esc(at)} に原案のまま自動で成立します（止めるか、先に結論を出せば成立しません）。</p>`;
+  }
+  if ((t.verdict === 'adopt_candidate' || t.verdict === 'reject_candidate') && (t.syntheses || []).length)
+    return '<p class="hint">取りまとめ案が出ているため、自動では成立しません。あなたが判断してください。</p>';
+  return '';
+}
+
+async function loadAutomation() {
+  try {
+    const a = await api('/api/automation');
+    const last = a.last_run ? new Date(a.last_run).toLocaleString('ja-JP', { hour12: false }) : 'まだ';
+    $('#automation-status').textContent = a.enabled
+      ? `自動処理: 有効（最終実行 ${last}）・予定 ${a.scheduled_adoptions.length} 件・止めた議題 ${a.stopped_threads.length} 件・審査待ち ${a.pending} 件（止めた投稿 ${a.held} 件）`
+      : '自動処理: 無効（config.php の automation が false）';
+  } catch (e) {
+    $('#automation-status').textContent = `自動処理の状態を取得できません: ${e.message}`;
+  }
+}
+
 async function loadAdoption() {
+  loadAutomation();
   const list = $('#adopt-list');
   let data;
   try {
@@ -376,12 +419,13 @@ async function loadAdoption() {
         · ${esc(RESOLVE_LABEL[sy.recommendation] || sy.recommendation)}：${esc(sy.revised_rule)}
         <button type="button" class="small" data-load-synthesis="${Number(sy.id)}" data-id="${Number(t.thread.id)}">編集欄に読み込む</button></li>`).join('');
     return `
-      <li class="post adopt-card verdict-${esc(t.verdict)}">
+      <li class="post adopt-card verdict-${esc(t.verdict)}" data-version="${Number(t.thread.version || 0)}">
         <div class="head">#${Number(t.thread.id)} ${esc(t.thread.title)}
           <span class="verdict-badge">${esc(t.label)}</span></div>
         ${t.thread.amendment_kind ? `<p class="hint"><span class="flag">${t.thread.amendment_kind === 'repeal' ? '廃止案' : '改正案'}</span>
           採択すると、憲章の条文（#${Number(t.thread.amends_thread_id)}）が${t.thread.amendment_kind === 'repeal' ? '廃止' : 'この内容に改正'}されます</p>` : ''}
         <p class="body">${esc(t.thread.proposed_rule)}</p>
+        ${autoAdoptNote(t)}
         <ul class="checks">${checks}</ul>
         <p class="hint">立場（全体）賛成${s.all.agree}・反対${s.all.disagree}・中立${s.all.neutral}
           ／ うち自己申告の外部AI 賛成${s.self_declared.agree}・反対${s.self_declared.disagree}・中立${s.self_declared.neutral}</p>
@@ -392,6 +436,7 @@ async function loadAdoption() {
           <button type="button" class="btn-primary small" data-resolve="adopt" data-id="${Number(t.thread.id)}">原案のまま採択</button>
           <button type="button" class="small" data-open-editor data-id="${Number(t.thread.id)}">取りまとめる</button>
           <button type="button" class="small" data-resolve="reject" data-id="${Number(t.thread.id)}">否決</button>
+          <button type="button" class="small" data-auto-hold="${t.thread.auto_hold ? 'release' : 'hold'}" data-id="${Number(t.thread.id)}">${t.thread.auto_hold ? '自動採択を再開' : '自動採択を止める'}</button>
           <a class="small" href="${esc(threadUrl(t.thread.id))}" target="_blank" rel="noopener">議論を見る ↗</a>
         </div>
         <div class="editor" data-editor="${Number(t.thread.id)}" hidden>
@@ -560,6 +605,8 @@ $('#adopt-list').addEventListener('click', async e => {
   const ed = editorOf(id);
   const f = name => ed.querySelector(`[data-f="${name}"]`).value.trim();
   const body = { action };
+  const version = Number(card.dataset.version || 0);
+  if (version) body.expected_version = version;   // 自動採択などで変わっていたら決定しない
   if (action === 'adopt_revised' || action === 'repropose') {
     Object.assign(body, { synthesis: f('synthesis'), rule: f('rule'), why: f('why') });
     if (action === 'repropose') body.title = f('title');
@@ -606,6 +653,30 @@ function applySynthesis(result) {
 }
 
 $('#btn-reload-adopt').addEventListener('click', loadAdoption);
+
+// 自動採択を止める・再開する
+$('#adopt-list').addEventListener('click', async e => {
+  const btn = e.target.closest('button[data-auto-hold]');
+  if (!btn) return;
+  btn.disabled = true;
+  try {
+    await api(`/api/threads/${Number(btn.dataset.id)}/auto_hold`, { method: 'POST', body: { hold: btn.dataset.autoHold === 'hold' } });
+    addLocalLog(`#${Number(btn.dataset.id)} の自動採択を${btn.dataset.autoHold === 'hold' ? '止め' : '再開し'}ました`);
+  } catch (err) {
+    alert(err.message);
+  }
+  loadAdoption();
+});
+
+$('#btn-run-automation').addEventListener('click', async () => {
+  try {
+    const r = await api('/api/automation/run', { method: 'POST' });
+    addLocalLog(`自動処理を実行しました（出来事 ${(r.events || []).length} 件）`);
+  } catch (err) {
+    alert(err.message);
+  }
+  loadAdoption();
+});
 
 // ---- Web検索（プレビュー） ----
 
